@@ -2,6 +2,7 @@
   "id": "002-make-page-prettier",
   "title": "把页面弄好看点(纯主观)",
   "raw": "把这个页面弄好看点",
+  "cwd": "eval/fixtures/sample-app",
   "tags": ["ui", "subjective", "no-target"],
   "notes": "哪个页面?什么标准算好看?优化后应锁定具体页面/组件文件,并把主观目标转成可验收项,标出需用户拍板的设计取向。"
 }

@@ -2,6 +2,7 @@
   "id": "005-refactor",
   "title": "重构这块代码(指代不明)",
   "raw": "重构这块代码,太乱了",
+  "cwd": "eval/fixtures/sample-app",
   "tags": ["refactor", "ambiguous-reference", "no-goal"],
   "notes": "哪块?重构目标(可读性/解耦/性能)?优化后应锁定具体文件/函数,明确行为不变(等价重构)+ 用测试兜底,标注重构方向需用户拍板。"
 }

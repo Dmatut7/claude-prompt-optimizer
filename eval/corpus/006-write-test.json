@@ -2,6 +2,7 @@
   "id": "006-write-test",
   "title": "写个测试(对象/范围不明)",
   "raw": "给这个写个测试",
+  "cwd": "eval/fixtures/sample-app",
   "tags": ["testing", "underspecified"],
   "notes": "给谁写?测哪些路径/边界?用什么测试框架?优化后应锁定被测真实模块/函数,沿用项目现有测试范式与命令,列出要覆盖的关键用例。"
 }

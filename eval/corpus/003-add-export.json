@@ -2,6 +2,7 @@
   "id": "003-add-export",
   "title": "加个导出功能(缺格式/范围)",
   "raw": "加个导出功能",
+  "cwd": "eval/fixtures/sample-app",
   "tags": ["feature", "underspecified"],
   "notes": "导出什么数据?什么格式(CSV/Excel/PDF/JSON)?在哪触发?优化后应给出真实数据模型/页面位置,并把格式列为待拍板项。"
 }

@@ -2,6 +2,7 @@
   "id": "001-fix-login-bug",
   "title": "修登录 bug(无复现/无文件)",
   "raw": "修一下登录的 bug",
+  "cwd": "eval/fixtures/sample-app",
   "tags": ["bugfix", "vague", "no-repro"],
   "notes": "典型:没说什么 bug、怎么复现、在哪个文件。优化后应要求先定位+复现+界定范围。"
 }

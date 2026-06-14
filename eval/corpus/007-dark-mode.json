@@ -2,6 +2,7 @@
   "id": "007-dark-mode",
   "title": "支持暗黑模式(范围/持久化不明)",
   "raw": "支持一下暗黑模式",
+  "cwd": "eval/fixtures/sample-app",
   "tags": ["feature", "frontend", "scope"],
   "notes": "全站还是局部?跟随系统还是手动切换?偏好如何持久化?优化后应定位主题/样式体系(CSS 变量/Tailwind/主题 provider 等真实位置),把切换方式与范围列为待拍板项。"
 }
