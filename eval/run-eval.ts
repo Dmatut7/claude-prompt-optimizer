@@ -30,30 +30,45 @@ const RUBRIC_PATH = join(ROOT, "eval", "rubric.md");
 const CORPUS_DIR = join(ROOT, "eval", "corpus");
 const REPORTS_DIR = join(ROOT, "eval", "reports");
 
-const MAX_CALLS_PER_RUN = 8; // 铁律:别烧爆额度
+const MAX_CALLS_PER_RUN = 40; // 防失控的合理上限(全量语料 10 条 + 裁判 = 20 次,留足余量)
+const MAX_CONCURRENCY = 6;
 
 type CorpusItem = { id: string; title: string; raw: string; tags?: string[]; notes?: string; cwd?: string };
-type Args = { limit: number; ids: string[] | null; model: string | null; cwd: string | null; judge: boolean; dry: boolean };
+type Args = { limit: number; ids: string[] | null; model: string | null; cwd: string | null; judge: boolean; dry: boolean; concurrency: number };
 
 function parseArgs(argv: string[]): Args {
-  const a: Args = { limit: 2, ids: null, model: null, cwd: null, judge: false, dry: false };
+  // 默认跑全量语料(limit 很大,后面按上限/语料数收敛);judge 仍 opt-in。
+  const a: Args = { limit: 999, ids: null, model: null, cwd: null, judge: false, dry: false, concurrency: 1 };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
-    if (arg === "--limit") a.limit = Math.max(1, parseInt(argv[++i] ?? "2", 10) || 2);
+    if (arg === "--limit") a.limit = Math.max(1, parseInt(argv[++i] ?? "999", 10) || 999);
     else if (arg === "--ids") a.ids = (argv[++i] ?? "").split(",").map((s) => s.trim()).filter(Boolean);
     else if (arg === "--model") a.model = argv[++i] ?? null;
     else if (arg === "--cwd") a.cwd = argv[++i] ?? null;
     else if (arg === "--judge") a.judge = true;
+    else if (arg === "--concurrency") a.concurrency = Math.min(MAX_CONCURRENCY, Math.max(1, parseInt(argv[++i] ?? "1", 10) || 1));
     else if (arg === "--dry") a.dry = true;
   }
-  // judge 模式每条 2 次调用,所以条数上限减半。
+  // judge 模式每条 2 次调用,故条数上限相应减半(防失控)。
   const callsPerItem = a.judge ? 2 : 1;
   const maxItems = Math.floor(MAX_CALLS_PER_RUN / callsPerItem);
-  if (a.limit > maxItems) {
-    console.warn(`⚠️ limit ${a.limit} 超过本轮上限 ${maxItems}(每条 ${callsPerItem} 次调用),已下调。`);
-    a.limit = maxItems;
-  }
+  if (a.limit > maxItems) a.limit = maxItems; // 静默收敛到上限(默认 999 即"全量但不失控")
   return a;
+}
+
+/** 有界并发:同时最多 n 个任务,保持结果顺序。 */
+async function mapPool<T, R>(items: T[], n: number, fn: (item: T, i: number) => Promise<R>): Promise<R[]> {
+  const results = new Array<R>(items.length);
+  let next = 0;
+  const worker = async (): Promise<void> => {
+    while (true) {
+      const i = next++;
+      if (i >= items.length) return;
+      results[i] = await fn(items[i]!, i);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(Math.max(1, n), items.length) }, worker));
+  return results;
 }
 
 function loadCorpus(): CorpusItem[] {
@@ -249,23 +264,19 @@ async function main(): Promise<void> {
   }
 
   const stamp = isoStamp();
-  console.log(`▶ 评测 ${corpus.length} 条 (limit=${args.limit}, model=${args.model ?? "默认"}, judge=${args.judge}, dry=${args.dry})`);
+  const estCalls = args.dry ? 0 : corpus.length * (args.judge ? 2 : 1);
+  console.log(`▶ 评测 ${corpus.length} 条 (judge=${args.judge}, 并发=${args.concurrency}, 预计 claude -p ≈ ${estCalls} 次, dry=${args.dry})`);
 
-  const results: Result[] = [];
-  for (const item of corpus) {
+  const evalItem = async (item: CorpusItem): Promise<Result> => {
     const cwd = item.cwd ? join(ROOT, item.cwd) : args.cwd ?? ROOT;
-    const prompt = buildPrompt(engine, item);
-    process.stdout.write(`  • ${item.id} … `);
     if (args.dry) {
-      console.log("(dry, 跳过调用)");
-      results.push({ item, ok: true, parsed: null, before: 0, after: 0, completeness: 0, raw: "" });
-      continue;
+      console.log(`  • ${item.id} (dry, 跳过)`);
+      return { item, ok: true, parsed: null, before: 0, after: 0, completeness: 0, raw: "" };
     }
-    const { ok, out, err } = await runClaude(prompt, args.model, cwd);
+    const { ok, out, err } = await runClaude(buildPrompt(engine, item), args.model, cwd);
     if (!ok) {
-      console.log("✗ 失败");
-      results.push({ item, ok: false, parsed: null, before: 0, after: 0, completeness: 0, error: err.slice(0, 300), raw: out });
-      continue;
+      console.log(`  • ${item.id} ✗ 优化失败`);
+      return { item, ok: false, parsed: null, before: 0, after: 0, completeness: 0, error: err.slice(0, 300), raw: out };
     }
     const parsed = parseEngineOutput(out);
     const t = parsed.scorecard ? totals(parsed.scorecard) : { before: 0, after: 0 };
@@ -273,9 +284,7 @@ async function main(): Promise<void> {
     const result: Result = { item, ok: true, parsed, before: t.before, after: t.after, completeness: comp, raw: out };
 
     if (args.judge && parsed.optimized) {
-      process.stdout.write(`(自评 ${t.after}) 裁判中… `);
-      const jp = buildJudgePrompt(judgeTpl, rubric, item.raw, parsed.optimized);
-      const jr = await runClaude(jp, args.model, cwd);
+      const jr = await runClaude(buildJudgePrompt(judgeTpl, rubric, item.raw, parsed.optimized), args.model, cwd);
       if (!jr.ok) {
         result.judgeError = jr.err.slice(0, 200);
       } else {
@@ -292,17 +301,19 @@ async function main(): Promise<void> {
         }
       }
     }
-    results.push(result);
     const judgeStr = args.judge ? ` | 裁判 ${result.judgeAfter ?? "✗"}${result.grounding ? ` 扎根${result.grounding.verifiedReal}/${result.grounding.referenced}` : ""}` : "";
-    console.log(`✓ 自评 ${t.before}→${t.after} (完整度 ${(comp * 100).toFixed(0)}%)${judgeStr}`);
-  }
+    console.log(`  • ${item.id} ✓ 自评 ${t.before}→${t.after} (完整度 ${(comp * 100).toFixed(0)}%)${judgeStr}`);
+    return result;
+  };
+
+  const results = await mapPool(corpus, args.concurrency, evalItem);
 
   mkdirSync(REPORTS_DIR, { recursive: true });
   const report = renderReport(results, args, stamp);
   const reportPath = join(REPORTS_DIR, `eval-${stamp}.md`);
   writeFileSync(reportPath, report, "utf8");
-  writeFileSync(join(REPORTS_DIR, "latest.md"), report, "utf8");
   if (!args.dry) {
+    writeFileSync(join(REPORTS_DIR, "latest.md"), report, "utf8");
     writeFileSync(
       join(REPORTS_DIR, `eval-${stamp}.raw.json`),
       JSON.stringify(
