@@ -12,8 +12,13 @@ import { fileURLToPath } from "node:url";
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 
 const ENGINE_PATH = join(ROOT, "engine", "optimize-prompt.md");
-const TEMPLATE_PATH = join(ROOT, "commands", "优化.template.md");
-const OUT_PATH = join(ROOT, ".claude", "commands", "优化.md");
+const CMD_DIR = join(ROOT, ".claude", "commands");
+
+/** 中文命令 /优化 与英文别名 /optimize 共用同一引擎。 */
+const TARGETS = [
+  { template: join(ROOT, "commands", "优化.template.md"), out: join(CMD_DIR, "优化.md") },
+  { template: join(ROOT, "commands", "optimize.template.md"), out: join(CMD_DIR, "optimize.md") },
+];
 
 const PLACEHOLDER = "{{ENGINE}}";
 
@@ -37,11 +42,12 @@ export function buildCommand(engine: string, template: string): string {
 
 function main(): void {
   const engine = readFileSync(ENGINE_PATH, "utf8");
-  const template = readFileSync(TEMPLATE_PATH, "utf8");
-  const out = buildCommand(engine, template);
-  mkdirSync(dirname(OUT_PATH), { recursive: true });
-  writeFileSync(OUT_PATH, out, "utf8");
-  console.log(`✓ 已生成 ${OUT_PATH} (${out.length} 字符)`);
+  mkdirSync(CMD_DIR, { recursive: true });
+  for (const { template, out } of TARGETS) {
+    const built = buildCommand(engine, readFileSync(template, "utf8"));
+    writeFileSync(out, built, "utf8");
+    console.log(`✓ 已生成 ${out} (${built.length} 字符)`);
+  }
 }
 
 // 仅在直接运行时执行 main(被测试 import 时不执行)。

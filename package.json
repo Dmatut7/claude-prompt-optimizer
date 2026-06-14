@@ -12,7 +12,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "eval": "node --experimental-strip-types eval/run-eval.ts",
     "examples": "node --experimental-strip-types scripts/make-examples.ts",
-    "test": "node --experimental-strip-types --test eval/score.test.ts",
+    "test": "node --experimental-strip-types --test eval/score.test.ts scripts/build-command.test.ts",
     "install:cmd": "bash scripts/install.sh"
   },
   "devDependencies": {

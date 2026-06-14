@@ -26,6 +26,12 @@ npm run install:cmd      # 安装到 ~/.claude/commands/(全局可用)
 /优化 修一下登录的 bug
 ```
 
+英文用户可用别名 `/optimize`(与 `/优化` 共用同一引擎,优化后的提示跟随你的语言):
+
+```
+/optimize add an export button to the orders table
+```
+
 它会:探查你的代码库 → 产出优化后的提示 + 清晰度评分(原始 X/35 → 优化后 Y/35)+ 改了什么 + ⚠️ 需你拍板项 → 等你确认后再执行。
 
 ### 看看实际效果

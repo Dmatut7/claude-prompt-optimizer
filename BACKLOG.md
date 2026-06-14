@@ -6,7 +6,10 @@
 
 ## 进度日志(最新在上)
 
-### Round 7 — 复测验证 round 6 引擎修复 ✅ (2026-06-15)
+### Round 8 — 英文别名 /optimize + 构建/安装双命令 ✅ (2026-06-15)
+**做了什么**:加英文 wrapper `commands/optimize.template.md`(与 `/优化` 共用同一引擎);`build-command.ts` 从一份引擎同时生成 `优化.md`+`optimize.md`;`install.sh` 装两份;新增 `scripts/build-command.test.ts`(纯函数 buildCommand:注入引擎/剥注释/保 frontmatter/缺占位符报错);README 加英文用法。
+**为什么**:拓宽受众,多命令一份引擎保持单一事实来源不漂移。
+**结果**:两命令均生成(优化 6074 字符 / optimize 7858 字符,均注入引擎与风险闸);单测 12→**15** 全过;typecheck 通过。零 claude -p。
 **做了什么**:对 002+005 再跑 `--judge`,对比 round 6 基线。
 **结果(修复有效,无回归)**:裁判优化后均分 32.5 → **34.0**(+1.5);两处目标维度都涨:**验收标准 4.0→5.0**、**歧义标注 3.5→4.5**(各 +1.0);扎根仍 100%(18/18、12/12)。裁判点评印证机制:引擎现在能识别 `npm run build`(tsc 确在 devDeps)为唯一可靠验收,并**主动戳破假验收**——`npm test`(vitest 但零测试文件)、`eslint`(未安装),不再天真照搬。**本轮 claude -p:4 次。**
 
