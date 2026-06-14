@@ -1,0 +1,7 @@
+{
+  "id": "004-optimize-perf",
+  "title": "性能优化一下(无目标/无指标)",
+  "raw": "性能优化一下",
+  "tags": ["performance", "no-metric"],
+  "notes": "哪里慢?目标指标?优化后应要求先量化定位热点(profile/基准),给出可测的目标与不可破坏的功能边界。"
+}

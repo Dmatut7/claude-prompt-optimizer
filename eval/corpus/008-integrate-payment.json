@@ -1,0 +1,7 @@
+{
+  "id": "008-integrate-payment",
+  "title": "接入支付(超大范围/高风险)",
+  "raw": "接入支付",
+  "tags": ["feature", "large-scope", "high-risk", "security"],
+  "notes": "哪个支付商?哪些场景(下单/订阅/退款)?涉及金额与安全,风险高。优化后应强制 explore-first、分阶段、明确安全/合规约束,并把支付商与业务流程列为必须用户拍板项。"
+}

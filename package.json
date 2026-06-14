@@ -1,0 +1,21 @@
+{
+  "name": "jd-prompt-optimizer",
+  "version": "0.1.0",
+  "private": true,
+  "description": "代码库感知的提示词优化器 — a codebase-aware prompt optimizer for Claude Code",
+  "type": "module",
+  "engines": {
+    "node": ">=22.6.0"
+  },
+  "scripts": {
+    "build:cmd": "node --experimental-strip-types scripts/build-command.ts",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "eval": "node --experimental-strip-types eval/run-eval.ts",
+    "test": "node --experimental-strip-types --test eval/score.test.ts",
+    "install:cmd": "bash scripts/install.sh"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^5.6.0"
+  }
+}

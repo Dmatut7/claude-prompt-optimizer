@@ -1,0 +1,59 @@
+# jd — 代码库感知的提示词优化器
+
+> 在 Claude Code 终端里,把一句**粗糙、模糊**的需求,一键改写成**清晰、具体、可执行、并扎根于你当前项目真实代码**的高质量提示——看一眼满意就执行。
+
+## 解决什么问题
+
+人表达不清,AI(尤其在大型代码库里)常常**没真正理解就动手**,于是改错文件、答非所问、漏掉关键约束。`/优化` 在动手前先把"任务该怎么说清楚"做到位:
+
+- **代码库感知**:优化前先探查你当前项目的真实代码——相关文件、目录结构、真实的函数/类型/路径——把这些注入提示,让它扎根在真实代码上,而非泛泛而谈。
+- **流程**:优化 → 预览(清晰度评分 + 改了什么 + ⚠️ 需你拍板项)→ 你确认/改/重来 → 执行。
+- **零额外成本**:优化由 Claude Code 自己的 AI 完成,走你的 Claude Code 套餐,不需要任何 API key。
+
+## 安装
+
+```bash
+npm run build:cmd        # 从引擎生成斜杠命令
+npm run install:cmd      # 安装到 ~/.claude/commands/(全局可用)
+# 或仅当前项目:bash scripts/install.sh --project
+```
+
+## 使用
+
+在任意项目的 Claude Code 里:
+
+```
+/优化 修一下登录的 bug
+```
+
+它会:探查你的代码库 → 产出优化后的提示 + 清晰度评分(原始 X/35 → 优化后 Y/35)+ 改了什么 + ⚠️ 需你拍板项 → 等你确认后再执行。
+
+## 清晰度评分卡(引擎打磨目标)
+
+7 个维度,每项 0–5,满分 35:意图识别 / 目标明确 / 关键上下文与真实文件 / 范围界定(改哪·不改哪)/ 约束 / 验收标准 / 歧义标注+需用户拍板项。详见 [`eval/rubric.md`](eval/rubric.md)。
+
+## 项目结构
+
+```
+engine/optimize-prompt.md      # ★ 优化引擎(唯一事实来源)
+commands/优化.template.md       # 斜杠命令模板(含交互流程)
+scripts/build-command.ts       # 把引擎注入模板 → .claude/commands/优化.md
+scripts/install.sh             # 安装命令到 ~/.claude/ 或当前项目
+eval/rubric.md                 # 清晰度评分卡
+eval/corpus/*.json             # 评测语料(粗糙需求样本)
+eval/run-eval.ts               # 用 claude -p 跑语料并打分,产出报告
+eval/score.ts                  # 解析+汇总(纯函数,可单测)
+eval/reports/                  # 评测报告
+BACKLOG.md / NOTES.md          # 迭代待办 / 研究笔记
+```
+
+## 开发
+
+```bash
+npm test            # 单元测试(解析/打分逻辑)
+npm run typecheck   # tsc 类型检查
+npm run build:cmd   # 重建斜杠命令
+npm run eval -- --limit 2   # 评测(会真实调用 claude -p,消耗额度)
+```
+
+> 改优化逻辑只改 `engine/optimize-prompt.md`,然后 `npm run build:cmd`。命令与评测共用同一引擎。
