@@ -112,3 +112,52 @@ export function completeness(p: ParsedOutput): number {
   const present = fields.filter((f) => f && f.length > 0).length;
   return present / fields.length;
 }
+
+// ── 独立裁判输出解析 ──────────────────────────────────────────
+
+export type Grounding = { referenced: number; verifiedReal: number; fabricated: string[] };
+
+export type JudgeOutput = {
+  scorecard: Scorecard | null;
+  scorecardError?: string;
+  grounding: Grounding | null;
+  notes: string | null;
+};
+
+export function parseGrounding(raw: string): Grounding | null {
+  let obj: unknown;
+  try {
+    obj = JSON.parse(stripCodeFence(raw));
+  } catch {
+    return null;
+  }
+  const o = obj as { referenced?: unknown; verified_real?: unknown; fabricated?: unknown };
+  const referenced = Number(o.referenced);
+  const verifiedReal = Number(o.verified_real);
+  const fabricated = Array.isArray(o.fabricated) ? o.fabricated.map(String) : [];
+  return {
+    referenced: Number.isFinite(referenced) ? Math.max(0, referenced) : 0,
+    verifiedReal: Number.isFinite(verifiedReal) ? Math.max(0, verifiedReal) : 0,
+    fabricated,
+  };
+}
+
+export function parseJudgeOutput(text: string): JudgeOutput {
+  const scRaw = extractTag(text, "SCORECARD");
+  let scorecard: Scorecard | null = null;
+  let scorecardError: string | undefined;
+  if (scRaw) {
+    const r = parseScorecard(scRaw);
+    scorecard = r.card;
+    scorecardError = r.error;
+  } else {
+    scorecardError = "未找到 <SCORECARD> 标签";
+  }
+  const gRaw = extractTag(text, "GROUNDING");
+  return {
+    scorecard,
+    scorecardError,
+    grounding: gRaw ? parseGrounding(gRaw) : null,
+    notes: extractTag(text, "JUDGE_NOTES"),
+  };
+}

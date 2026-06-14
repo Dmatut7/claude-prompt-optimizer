@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import {
   parseEngineOutput,
   parseScorecard,
+  parseJudgeOutput,
+  parseGrounding,
   totals,
   completeness,
   MAX_TOTAL,
@@ -95,4 +97,56 @@ test("缺 SCORECARD 标签时给出明确错误", () => {
 
 test("评分卡含全部 7 个维度", () => {
   assert.equal(DIMENSIONS.length, 7);
+});
+
+const JUDGE_SAMPLE = `
+<SCORECARD>
+{
+  "dimensions": {
+    "intent":             {"before": 1, "after": 5},
+    "goal":               {"before": 1, "after": 4},
+    "context_files":      {"before": 0, "after": 5},
+    "scope":              {"before": 0, "after": 4},
+    "constraints":        {"before": 0, "after": 4},
+    "acceptance":         {"before": 0, "after": 4},
+    "ambiguity_flagging": {"before": 0, "after": 5}
+  }
+}
+</SCORECARD>
+<GROUNDING>
+{ "referenced": 5, "verified_real": 5, "fabricated": [] }
+</GROUNDING>
+<JUDGE_NOTES>
+- 引用的 session.ts 真实存在,定位准确。
+</JUDGE_NOTES>
+`;
+
+test("parseJudgeOutput 解析评分卡+扎根+notes", () => {
+  const j = parseJudgeOutput(JUDGE_SAMPLE);
+  assert.ok(j.scorecard);
+  assert.equal(j.scorecardError, undefined);
+  assert.equal(totals(j.scorecard!).after, 5 + 4 + 5 + 4 + 4 + 4 + 5);
+  assert.deepEqual(j.grounding, { referenced: 5, verifiedReal: 5, fabricated: [] });
+  assert.ok(j.notes?.includes("session.ts"));
+});
+
+test("parseGrounding 捕获编造引用", () => {
+  const g = parseGrounding(`{"referenced": 4, "verified_real": 2, "fabricated": ["src/fake.ts", "doStuff()"]}`);
+  assert.equal(g!.referenced, 4);
+  assert.equal(g!.verifiedReal, 2);
+  assert.deepEqual(g!.fabricated, ["src/fake.ts", "doStuff()"]);
+});
+
+test("parseGrounding 容忍坏 JSON 与缺字段", () => {
+  assert.equal(parseGrounding("nope"), null);
+  const g = parseGrounding(`{"referenced": 3}`);
+  assert.equal(g!.referenced, 3);
+  assert.equal(g!.verifiedReal, 0);
+  assert.deepEqual(g!.fabricated, []);
+});
+
+test("parseJudgeOutput 缺 GROUNDING 时 grounding 为 null", () => {
+  const j = parseJudgeOutput(`<SCORECARD>{"dimensions":{"intent":{"before":0,"after":1}}}</SCORECARD>`);
+  assert.equal(j.grounding, null);
+  assert.ok(j.scorecard);
 });
