@@ -108,3 +108,15 @@
 - **explore-first + 兼容护栏**:先探查复述再改、基准先行、零回归、"被海量项目依赖故行为不可破坏"。
 
 **结论**:核心"代码库感知 + 大库定位纪律"在真实中型仓库上**验证通过**,无需大改。仅把"别假设惯例路径存在、要实地确认(含确认不存在)"这一已自发表现的行为,写进引擎反失败清单以固化。克隆仓留在 gitignored `.cache`,不提交;探针脚本 `eval/.cache/probe.mjs`(亦 gitignored)可复跑:`node eval/.cache/probe.mjs "<需求>" [仓库路径]`。
+
+---
+
+## 2026-06-15 · 真实大库验证 #2(Django/Python,2922 文件,round 20)
+
+换**不同语言**的更大真实库:克隆 `django/django`,对「数据库查询性能优化」(模糊)+「审查 auth 安全」(审查)跑引擎,用 `scripts/check-grounding.ts` **确定性**核验引用路径真实性。
+
+- **结果:扎根 100%**——模糊 13/13、审查 21/21 引用路径经 fs 核验**全部真实存在,零编造**。
+- 引擎把"auth 这块"准确落到 `django/contrib/auth/`,列出真实文件(`backends/hashers/tokens/forms/views/decorators/mixins/middleware/...`)、给出**真实测试入口** `python tests/runtests.py auth_tests`、按严重度组织审查 + `文件:行` 证据 + A/B/C 范围决策;并显式声明"已实地确认文件存在"。
+- 跨语言/规模均成立:express(JS,141)→ Django(Python,2922),**零幻觉、范围精准**。
+
+**工具教训(重要)**:`check-grounding` 第一版在真实输出上**误报**——把行号(`L278/108`)、散文枚举(`sqlite3/postgresql/mysql`)、裸文件名(`backends.py`)当成"未找到",假性命中率仅 13%。强化后(过滤行号/散文 + 裸名/后缀/去首段嵌套解析)复核为 100%。**坏的度量工具会把好引擎误读成"幻觉"**——确定性工具本身也必须在真实数据上验证。
