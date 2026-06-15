@@ -133,3 +133,15 @@
 ### 三语言验证总结(express JS 141 / Django Py 2922 / cli-cli Go 879)
 6 个请求(模糊/性能/审查/**假前提**)**全部零幻觉、范围精准、扎根到真实 文件:行**,并能正确"确认不存在 / 重解领域 / 交人拍板"。**核心护城河(代码库感知 + 零编造)在跨语言、大规模、对抗性条件下均成立。** 真实世界验证至此**结论性通过**。
 - 校验器小遗留(低价值想法池):可把"运行时/家目录路径(`~/...`)"与"glob(`*_test.go`)"从 missing 里单独归类,避免被误读为编造。
+
+---
+
+## 2026-06-15 · 竞品/前沿再调研(round 22)— 多数已达/超 SOTA,仅采纳 1 点
+
+扫了 promptea/PromptPerfect(无扎根的文本改写器,低于我们)、Claude-Code prompt-improver 各克隆(靠 hook 注入上下文,但**不扎根真实符号、不验证不存在**;有的还加 30–50s 延迟)、Anthropic Console Prompt Improver(CoT+XML+示例,我们已具备)、Cursor/Cline/Roo Plan-Act、Aider repo-map/PageRank、Kiro/Spec-Kit、2025–26 检索与失败模式文献。
+
+- **印证(无需改)**:2025 检索共识"**grep + 持久 agent 探索 胜过 embedding RAG**"正是我们的设计;消费级改写器与 CC 克隆均无代码库扎根,低于我们。
+- **采纳(HIGH)→ 已进引擎**:**新依赖 = 供应链风险闸(防 slopsquatting)**。USENIX Security 2025(16 模型 / 2.23M 样本):~**19.7%** 生成代码引用**不存在的包**;**43%** 幻觉包名每次复现 → 可被抢注投毒(`huggingface-cli` 曾被下 3 万次)。我们的零幻觉记录是**仓内**路径/符号,**新第三方包是另一个面**。引擎已加:引入新依赖须 首选已有依赖 / 核验 registry 真实存在+发布者+首发时间+钉死版本 / 列为待拍板,**绝不裸 `npm/pip install X`**;并把"引入新依赖"加进风险闸触发信号。
+- **小补(已加)**:歧义步加"按 {范围/数据模型/鉴权/非功能/边界/集成·新依赖} 扫一遍再决定问什么",防遗漏整类盲点(借鉴 Spec-Kit `/clarify` 的 taxonomy,但仍只问需用户拍板的)。
+- **跳过(诚实)**:EARS 验收语法(我们"可跑命令"更强)、Spec-Kit `/clarify` 全流程(已做)、self-consistency/CoVe/multi-candidate(39/40 单遍下回报 <1 分却大幅增延迟,不划算)。
+- 来源:Aikido / BleepingComputer / Snyk / CSA(slopsquatting,USENIX 2025);Kiro / EARS(Wikipedia)/ GitHub Spec-Kit。
