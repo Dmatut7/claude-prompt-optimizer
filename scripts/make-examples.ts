@@ -17,7 +17,7 @@ const REPORTS_DIR = join(ROOT, "eval", "reports");
 const CORPUS_DIR = join(ROOT, "eval", "corpus");
 const OUT = join(ROOT, "docs", "EXAMPLES.md");
 
-const DEFAULT_SHOWCASE = ["001-fix-login-bug", "004-optimize-perf", "009-cleanup-old-data"];
+const DEFAULT_SHOWCASE = ["001-fix-login-bug", "004-optimize-perf", "009-cleanup-old-data", "011-review-orders"];
 
 type RawEntry = { id: string; before?: number; after?: number; judgeAfter?: number; grounding?: Grounding | null; raw?: string };
 type Captured = { entry: RawEntry; optimized: string; changes: string | null; decisions: string | null };
