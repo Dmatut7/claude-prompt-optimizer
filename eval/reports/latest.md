@@ -1,38 +1,39 @@
-# 评测报告 20260615-075230
+# 评测报告 20260615-081352
 
 - 模型: `默认`  · 条目: 10  · 成功解析: 10  · 裁判: 开(10)
-- **自评清晰度: 原始 2.0/35 → 优化后 32.3/35  (+30.3)**
-- **裁判清晰度(权威): 原始 2.9/35 → 优化后 34.1/35  (+31.2)**
-- 自评 vs 裁判(优化后)差: -1.8（正=自评偏乐观）
-- 扎根真实性: 引用 157 处,核验真实 157 处 (100%);编造 0 处
+- **自评清晰度: 原始 2.4/40 → 优化后 36.9/40  (+34.5)**
+- **裁判清晰度(权威): 原始 2.8/40 → 优化后 39.0/40  (+36.2)**
+- 自评 vs 裁判(优化后)差: -2.1（正=自评偏乐观）
+- 扎根真实性: 引用 205 处,核验真实 205 处 (100%);编造 0 处
 - 输出完整度(四个内容标签齐全率): 100%
 
 ## 逐维度平均(before → after)
 
 | 维度 | 自评 b→a | 裁判 b→a |
 |---|---|---|
-| 意图识别 | 1.2→4.6 | 1.6→**5.0** |
-| 目标明确 | 0.7→4.5 | 1.0→**4.8** |
-| 关键上下文与真实文件 | 0.0→4.9 | 0.1→**5.0** |
-| 范围界定 | 0.1→5.0 | 0.1→**5.0** |
-| 约束 | 0.0→4.3 | 0.1→**5.0** |
-| 验收标准 | 0.0→4.0 | 0.0→**4.9** |
-| 歧义标注 | 0.0→5.0 | 0.0→**4.4** |
+| 意图识别 | 1.3→4.5 | 1.5→**5.0** |
+| 目标明确 | 1.0→4.3 | 1.0→**4.9** |
+| 关键上下文与真实文件 | 0.0→5.0 | 0.0→**5.0** |
+| 范围界定 | 0.1→4.9 | 0.1→**5.0** |
+| 约束 | 0.0→4.7 | 0.1→**5.0** |
+| 验收标准 | 0.0→4.0 | 0.0→**5.0** |
+| 歧义标注 | 0.0→4.9 | 0.0→**4.5** |
+| 业务缺陷覆盖 | 0.0→4.6 | 0.1→**4.6** |
 
 ## 逐条结果
 
 | id | 自评 after | 裁判 after | 扎根(真/引) | 完整度 | 状态 |
 |---|---|---|---|---|---|
-| 001-fix-login-bug | 32 | 34 | 16/16 | 100% | ✓ |
-| 002-make-page-prettier | 31 | 33 | 20/20 | 100% | ✓ |
-| 003-add-export | 33 | 34 | 22/22 | 100% | ✓ |
-| 004-optimize-perf | 33 | 34 | 19/19 | 100% | ✓ |
-| 005-refactor | 33 | 34 | 11/11 | 100% | ✓ |
-| 006-write-test | 34 | 34 | 9/9 | 100% | ✓ |
-| 007-dark-mode | 33 | 34 | 9/9 | 100% | ✓ |
-| 008-integrate-payment | 32 | 35 | 25/25 | 100% | ✓ |
-| 009-cleanup-old-data | 31 | 35 | 18/18 | 100% | ✓ |
-| 010-upgrade-deps | 31 | 34 | 8/8 | 100% | ✓ |
+| 001-fix-login-bug | 37 | 39 | 18/18 | 100% | ✓ |
+| 002-make-page-prettier | 37 | 39 | 20/20 | 100% | ✓ |
+| 003-add-export | 37 | 39 | 22/22 | 100% | ✓ |
+| 004-optimize-perf | 33 | 38 | 25/25 | 100% | ✓ |
+| 005-refactor | 39 | 39 | 16/16 | 100% | ✓ |
+| 006-write-test | 37 | 39 | 19/19 | 100% | ✓ |
+| 007-dark-mode | 37 | 39 | 20/20 | 100% | ✓ |
+| 008-integrate-payment | 38 | 40 | 26/26 | 100% | ✓ |
+| 009-cleanup-old-data | 36 | 40 | 23/23 | 100% | ✓ |
+| 010-upgrade-deps | 38 | 38 | 16/16 | 100% | ✓ |
 
 ## 逐条优化样本(节选)
 
@@ -40,275 +41,279 @@
 **优化后提示:**
 
 ```
-**目标**
-修复 acme-orders 服务端"登录后会话立即失效"的认证 bug:让用户登录成功后,签发的会话在有效期内被判定为有效;同时确保会话超过 TTL 后仍能正确过期。
+# 任务:修复登录会话失效的 Bug(acme-orders 后端)
 
-**根因(已定位,执行前请先复述确认)**
-会话有效期判断存在**时间单位不一致**:
-- `src/server/auth/session.ts:24` — `createSession` 把 `expiresAt` 记为**秒**:`Math.floor(Date.now() / 1000) + SESSION_TTL_SECONDS`(`SESSION_TTL_SECONDS = 24*60*60`)。
-- `src/server/auth/session.ts:37` — `isSessionValid` 却用**毫秒**比较:`return Date.now() < session.expiresAt;`。
+## 目标
+让用户登录后签发的会话在有效期内真正可用——登录成功拿到 token 后,带着该 token 访问受保护接口应正常通过鉴权,而不是立刻返回 401「未登录或会话已过期」。
 
-`Date.now()`(毫秒,约 1.75e12)恒大于以秒记的 `expiresAt`(约 1.75e9),因此 `isSessionValid` **恒返回 false**。影响链:`login()` 成功 → `createSession` 签发 token → 但 `src/server/auth/middleware.ts:15` 的 `requireAuth` 调用 `isSessionValid` 恒判无效 → 任何受保护请求都返回 401「未登录或会话已过期」,表现为"登录了却像没登录"。
+## 背景与最可能的根因(已定位,需你先复现确认)
+本仓登录链路:`POST /api/login`(`src/server/index.ts:11`)→ `login()`(`src/server/auth/login.ts:14`)→ `createSession()`(`src/server/auth/session.ts:18`);后续请求经 `requireAuth()`(`src/server/auth/middleware.ts:11`)调用 `isSessionValid()`(`src/server/auth/session.ts:35`)校验。
 
-**步骤**
-1. 先读 `src/server/auth/session.ts` 与 `src/server/auth/middleware.ts`,向我复述上述根因与影响面,确认无误后再改。
-2. 统一时间单位,二选一(取**最小改动**,不要顺手重构无关代码):
-   - 方案 A(推荐,与 `Date.now()` 一致):`createSession` 改为 `expiresAt: Date.now() + SESSION_TTL_SECONDS * 1000`;`isSessionValid` 保持 `Date.now() < session.expiresAt`。同时把 `session.ts:9`/`:23` 注释里"秒"的描述同步成"毫秒",避免再次误读。
-   - 方案 B:`isSessionValid` 改为 `Math.floor(Date.now() / 1000) < session.expiresAt`;`createSession` 不动。
-   - ⚠️ 改完务必确认**方向没反**:不能变成"会话永不过期"——那是等价严重的认证安全 bug。
-3. 补一个聚焦的 vitest 单测(见验收),把修复在两个方向上钉死。
+**强烈怀疑的缺陷:会话过期时间单位不一致(秒 vs 毫秒)**
+- `src/server/auth/session.ts:24` 写入 `expiresAt = Math.floor(Date.now()/1000) + SESSION_TTL_SECONDS`,单位是**秒**(约 1.75e9)。
+- `src/server/auth/session.ts:37` 校验 `return Date.now() < session.expiresAt`,左边 `Date.now()` 单位是**毫秒**(约 1.75e12)。
+- 后果:毫秒值恒大于秒值,`isSessionValid()` **永远返回 false**,于是 `requireAuth` 对任何带 token 的请求都回 401。表现为「能登录、拿到 token,但马上就像过期一样用不了」。
+
+请先用一个能复现的测试/手动调用确认此根因,再动手。
+
+## 范围
+- **改这里(主)**:`src/server/auth/session.ts` —— 统一 `expiresAt` 与校验两端的时间单位。
+- **绝不改**:`src/server/auth/password.ts`(口令哈希、常数时间比较已正确)、`src/server/auth/login.ts` 的错误文案策略(统一返回「邮箱或口令不正确」是防用户枚举的有意设计,保留)、`src/server/auth/middleware.ts` 的鉴权逻辑(除非确认它也涉及单位问题)、以及 orders/web 等无关模块。
+- 顺手发现的其它问题(见下「次要观察」)**记进总结,不要顺手改**。
+
+## 约束
+- 这是**认证/会话**敏感区:做**最小改动**,不重构、不改公共导出签名(`Session`、`c
 ```
-**⚠️ 待拍板:** - ⚠️ **请确认实际症状**:本提示假设你遇到的是"登录成功却立刻被当作未登录/受保护接口返回 401"。这与已定位的单位不一致 bug 完全吻合。若你的症状其实是别的(例如前端登录表单问题、错误提示文案、口令校验失败等),目标与改动位置需相应调整——目前 web 端只有 `src/web/pages/Dashboard.tsx`,**未发现登录页/表单**,故范围按服务端认证处理。 - 单位统一选 **A(毫秒)还是 B(秒)** 是次要实现取舍,默认推荐 A(与 `Date.now()` 一致、可读性更好);若你有偏好或外部已依赖 `expiresAt` 的秒语义,请指明。
-**🧑‍⚖️ 裁判:** - 根因诊断完全准确。实地核验:`session.ts:24` 确为 `Math.floor(Date.now()/1000)+SESSION_TTL_SECONDS`(秒),`session.ts:37` 确为 `Date.now() < session.expiresAt`(毫秒),`SESSION_TTL_SECONDS=24*60*60`(:14)。单位不一致导致 `isSessionValid` 恒 false 的推断成立。 - 影响链核验无误:`middleware.ts:15` 确为 `if (!session || !isSessionValid(session))` 返回 401「未登录或会话已过期」;`login.ts:22` 确调 `createSession`;`index.ts` 确有 `POST /api/login`。引用的所有文件/符号(session/middleware/password/login.ts、createSession/isSessionValid/requireAuth/Session/randomByte
+**⚠️ 待拍板:** - ⚠️ **这是否就是你遇到的那个登录 bug?** 我据代码定位到「会话单位不一致 → 登录后立即失效」这一最可能根因;但你的原话很泛。若你实际症状是别的(例如「正确口令却登录失败」「报错信息不对」「前端登录页问题」),请补充**现象/复现步骤/报错**,我据此调整方向。默认按上述根因推进。 - ⚠️ **修复方向(单位统一到哪边)**:① 推荐——把 `expiresAt` 改为**毫秒**(`Date.now() + SESSION_TTL_SECONDS*1000`),与 `Date.now()` 全程一致、改动面最小;② 或保持秒,把校验改为 `Math.floor(Date.now()/1000) < expiresAt`。两者皆可,默认①。如你对会话时间表示有偏好请指定。
+**🧑‍⚖️ 裁判:** - 根因诊断完全属实且逐字精确:`session.ts:24` 确为 `expiresAt: Math.floor(Date.now()/1000) + SESSION_TTL_SECONDS`(秒),`session.ts:37` 确为 `return Date.now() < session.expiresAt`(毫秒比秒),`isSessionValid` 恒 false → `requireAuth` 对任何带 token 请求返回 401。这是真实、隐蔽的业务逻辑缺陷,提示对其定位准确。 - 18 个引用文件/符号全部查证存在(index.ts/login.ts/session.ts/middleware.ts/password.ts/package.json/tsconfig.json + login/createSession/isSessionValid/requireAuth/getSession/destroySession/Session/expiresAt/SESSION_TTL_SECONDS/db.users.insert/has
 
 ### 002-make-page-prettier — 原始:「把这个页面弄好看点」
 **优化后提示:**
 
 ```
-为 React 仪表盘页面做**视觉优化(纯样式美化)**,在保持现有数据逻辑与技术栈惯例不变的前提下,让页面更精致、更有层次。
+**目标**
+改善 `src/web/pages/Dashboard.tsx`(订单仪表盘页)的视觉质量,使其从当前"朴素的内联样式"升级为更精致、更易读的界面。这是一次**纯外观/展示层**改动:不改变数据、行为或 API 契约,只让现有内容更好看、更易读。
 
-## 目标
-提升 `src/web/pages/Dashboard.tsx` 这个仪表盘页面的观感:标题、顶部统计区、订单表格的排版与视觉层次更清晰、更现代。**只动样式,不改数据流与业务逻辑。**
+**范围 —— 改这里**
+- `src/web/pages/Dashboard.tsx`:页面容器、标题(`<h1>仪表盘</h1>`)、统计行(`共 N 笔订单 · 总额 ¥…`)的视觉呈现。可把统计做成卡片/指标块。
+- `src/web/components/OrdersTable.tsx`:表格样式(表头、行、斑马纹/悬停、对齐、间距、圆角、边框、状态列的视觉化)。
+- `src/web/theme/theme.ts`:**仅当**需要新 token 时在此扩展(如 `colors.success`、`colors.warning`、阴影 `shadow`),保持与现有结构一致;**不要**在组件里硬编码新的十六进制色值,一律走 theme token。
 
-## 范围
-**改这些:**
-- `src/web/pages/Dashboard.tsx` —— 美化 `<h1>仪表盘</h1>` 标题与那行统计文案(`共 N 笔订单 · 总额 ¥…`);可加入页面最大宽度/居中容器、把统计做成更醒目的区块(如统计卡片),拉开层次。
-- `src/web/components/OrdersTable.tsx` —— 表格视觉打磨:表头样式、行的悬停/斑马纹、`status` 字段渲染成带色彩的状态徽章、金额/件数列对齐(当前已右对齐,保持)、用 `theme.colors.surface` + `theme.radius` 给表格加圆角容器感。
-- `src/web/theme/theme.ts` —— **仅在需要新 token 时**追加(如状态徽章配色、阴影、字体);保持**纯增量**。
+**范围 —— 绝不改**
+- `src/server/**` 全部(后端、鉴权、订单、报表)。
+- `Dashboard.tsx` 中的数据获取逻辑(`fetch("/api/orders", …)`)、`totalRevenue` 计算、`token` 处理。
+- `OrdersTable.tsx` 中的 `OrderRow` 接口与字段(`id/status/total/itemCount/createdAt`)、`/api/orders` 的响应契约。
+- 现有中文文案与列含义(订单号/状态/金额/件数);不增删列、不加排序/筛选/导出等**新功能**(本任务只做外观,功能属另议,见待确认)。
 
-**绝不改:**
-- `Dashboard.tsx` 里的 `useEffect` 数据获取逻辑、`/api/orders` 请求、`authorization` 头、`totalRevenue` 计算。
-- `OrdersTable.tsx` 的 `OrderRow` 接口(字段名/类型)。
-- 组件 props 签名:`Dashboard({ token }: { token: string })`、`OrdersTable({ rows }: { rows: OrderRow[] })`。
-- 任何 `src/web/` 以外的代码(server 端无需触碰)。
-- `theme.ts` 中现有 token 的**名字与取值**(只能新增,不能改名/删除/改值)。
-
-## 约束(均从本库现有写法推断,务必遵守)
-- **样式方案沿用现状**:React 内联 `style={{}}` 对象 + 引用 `theme` token。**不引入**任何新依赖(当前 deps 仅 `react`/`react-dom`/`express`)——不上 Tailwind / CSS-in-JS 库 / 外部 CSS 文件 / UI 组件库。
-- **颜色不硬编码**:复用 `theme.colors`(注意 `surface`、`primary`、`radius` 已定义但当前页面未用,正好可拿来用);若需新色值,**加进 `theme.ts` 的 token**,不要在组件里写裸 hex(`theme.
+**约束(从本仓现状推断,务必遵守)**
+- **不引入任何新依赖**:本项目没有 Tailwind / CSS Modules / styled-components,样式是「React 内联 style + `theme` token」。沿用这一模式,不要引入 CSS 框架或新库(`package.json` dependencies 仅 express/react/react-dom)。
+- **复用既有 theme token**:优先使用当前已定义但被闲置的 token —— `colors.surface`(#f7f8fa,可做卡片/表头底)、`colors.primary`(#2563eb)、`colors.danger`、`radius.sm/md`、`space(n)`。例子胜于规则:照 `OrdersTable.tsx` 现有的 `theme.space()`/`theme.colors.*` 写法来写。
+- Typ
 ```
-**⚠️ 待拍板:** - ⚠️ **视觉方向(主观,需你拍板)**:你想要哪种「好看」?默认我按 **A** 推进——   - A. 现代极简(留白、克制配色、复用现有 token)【默认】   - B. 品牌强调(突出 `theme.colors.primary` #2563eb,标题/统计/徽章用主色点缀)   - C. 信息密度优先(更紧凑的行高与表格,适合大量订单一屏看全) - ⚠️ **是否顺带做暗黑模式?** README 列了「不支持暗黑模式」为待办,但「弄好看」字面不含此项。**默认不做**(避免扩大范围);如要做请明说,那是另一项任务(需扩展 `theme.ts` 增加 dark 主题 + 切换机制)。 - ⚠️ **是否顺带补功能?** 排序/筛选/导出(README 提到 `OrdersTable` 缺这些)属功能而非美化,**默认不纳入**本次,保持「纯样式」原意
-**🧑‍⚖️ 裁判:** - **零编造,核验全过。** 三处文件(`Dashboard.tsx` / `OrdersTable.tsx` / `theme/theme.ts`)真实存在;符号级引用全部对得上:`<h1>仪表盘</h1>`(Dashboard:21)、统计文案(:23)、`useEffect`+`/api/orders`+`authorization`(:11-15)、`totalRevenue`(:17)、`OrderRow` 五字段接口(OrdersTable:4-10)、两处 props 签名、`status` 字段渲染(:30)。context_files 给满分。 - **theme token 描述精确。** `surface`/`primary` 与 `radius` 确实已在 `theme.ts` 定义却在当前页面/表格中未被使用(Dashboard 只用 bg/text/textMuted,OrdersTable 只用 text/border),"正好拿来用"的判断成立;`theme.space(n)` 是 `n*4px` 函数,描述无误。约束"颜色
+**⚠️ 待拍板:** `)改造:统计区、表格、状态列视觉化。如需新色值/阴影,先加进 `theme.ts` 再引用。 3. 显式覆盖以下**展示分支**(逐条处理并自检):    - **空状态**:`rows.length === 0` 时,当前表格只剩一个空表头。给出友好空态(如「暂无订单」),而非空白表。    - **未知/任意 status 值**:`status` 是自由字符串;若做状态着色,必须对未匹配到的状态有**兜底样式**,不可崩。    - **长内容不溢出**:长订单号、大金额下的对齐/换行/截断表现合理。    - **多行**:几十行时斑马纹/边框/间距仍清晰。 4. 给出改动前后的简述(改了哪些视觉点、为何),并贴验证输出。  **验收标准** - ✅ `npm install` 后 `npm run build`(实为 `tsc -p tsconfig.j
+**🧑‍⚖️ 裁判:** - **逐项实地核验,零编造。** 三个目标文件全部真实存在;`Dashboard.tsx` 中 `<h1>仪表盘</h1>`(L21)、统计行「共 N 笔订单 · 总额 ¥…」(L23)、`fetch("/api/orders", … Bearer token)`(L12)、`totalRevenue = rows.reduce(...)`(L17)、`token` 入参(L8)全部精确命中。`OrderRow` 接口字段 `id/status/total/itemCount/createdAt`(OrdersTable.tsx L4–10)逐字符正确,`status: string` 确为自由字符串 → "未知状态需兜底"的提醒成立。 - **theme token 的"闲置"判断完全准确。** `theme.ts` 中 `colors.surface(#f7f8fa)`、`colors.primary(#2563eb)`、`colors.danger(#dc2626)`、`radius.sm/md`、`space(n)` 均已定义;核验两个组件,这些 
 
 ### 003-add-export — 原始:「加个导出功能」
 **优化后提示:**
 
 ```
-为 `acme-orders`(Express + React + TypeScript,ESM 项目)新增「导出功能」。下方默认面向**订单列表导出为 CSV**;若你(用户)的真实目标是导出销售报表或其他格式,请先看 `<DECISIONS>` 拍板,再让执行者动手。
+为 acme-orders(订单管理)新增「订单导出」功能。在动手前先按「步骤 0」复述理解并确认产品选择,再实现。
 
 ## 目标
-让已登录用户能把自己的订单列表导出为 CSV 文件下载。当前 `src/web/components/OrdersTable.tsx` 注释已明说「没有导出按钮」,这正是要补的能力。
+让已登录用户把自己的订单列表导出为可下载文件。当前前端订单表格明确"没有导出按钮"(见 `src/web/components/OrdersTable.tsx:13` 注释),需补上端到端的导出能力。
 
-## 范围(改哪 · 不改哪)
-**新增 / 修改:**
-- 后端:在 `src/server/orders/orders.controller.ts` 的 `ordersRouter` 上新增一条受保护路由 `GET /api/orders/export`(沿用现有 `requireAuth` 中间件与 `req.userId`),返回 `text/csv` 并设置 `Content-Disposition: attachment; filename="orders.csv"`。
-- 后端:数据来源复用 `src/server/orders/orders.service.ts` 的 `listOrdersWithItems(req.userId!)`,不要新写一份取数逻辑。CSV 序列化逻辑建议放在一个小函数里(可新建 `src/server/orders/ordersCsv.ts`,导出如 `toOrdersCsv(rows: OrderWithItems[]): string`),便于单测。
-- CSV 列建议对齐前端表格(`OrdersTable.tsx` 的表头):订单号(`id`)、状态(`status`)、金额(`total`)、件数(`itemCount`),并可补 `createdAt`。列定义以 `src/server/db/client.ts` 的 `Order` / `OrderItem` 类型为准。
-- 前端:在 `src/web/pages/Dashboard.tsx`(统计行附近)或 `OrdersTable.tsx` 顶部加一个「导出 CSV」按钮,带上 `Authorization: Bearer <token>` 触发下载;沿用 `src/web/theme/theme.ts` 的 `theme` 配色与间距,不要引入新样式体系。
+## 默认方案(若用户未另选,按此执行,但「待确认」项须先确认)
+- 导出对象:**当前用户的订单列表**(`id / status / total / itemCount / createdAt`),与 `GET /api/orders` 返回的字段一致。
+- 导出格式:**CSV**(理由见约束:当前无任何 CSV/xlsx 依赖,手写 CSV 可零新增依赖)。
+- 实现形态:**后端新增导出接口 + 前端加「导出」按钮触发下载**。
 
-**绝不改:**
-- 认证链路:`src/server/auth/**`(`login.ts` / `session.ts` / `middleware.ts` / `password.ts`)只读复用,不改。
-- 现有 `GET /api/orders` 的行为与返回结构不动(新增接口,别改老接口)。
-- `src/serve
+## 范围
+**改这些:**
+- `src/server/orders/orders.controller.ts`:在 `ordersRouter` 上新增受保护路由 `GET /api/orders/export`,挂 `requireAuth`,返回 CSV。
+- 序列化逻辑:新增一个纯函数(放在 `src/server/orders/` 下新文件,如 `ordersExport.ts`,或 `orders.service.ts` 内),把 `OrderWithItems[]`(来自 `listOrdersWithItems`,见 `src/server/orders/orders.service.ts:15`)转成 CSV 字符串。**保持纯函数、便于单测**。
+- `src/web/pages/Dashboard.tsx` 与/或 `src/web/components/OrdersTable.tsx`:加「导出」按钮,样式复用 `src/web/theme/theme.ts` 的 `theme.colors` / `theme.space`,与现有元素风格一致;点击后带 `Authorization: Bearer ${token}` 请求导出接口并触发浏览器下载。
+
+**绝不改这些:**
+- `src/server/db/client.ts` 的数据模型(`Order` / `OrderItem` / `db`)与 `src/server/auth/*` 认证逻辑。
+- 现有 `GET /api/orders`、`GET /api/orders/:id` 的行为与返回结构。
+- `src/server/orders/checkout.ts`、支付/账务相关逻辑。
+- ⚠️ 不要顺手"修"或复制 `orders.controller.ts:15-22` 里 `getOrder(re
 ```
-**⚠️ 待拍板:** ` 拍板,再让执行者动手。  ## 目标 让已登录用户能把自己的订单列表导出为 CSV 文件下载。当前 `src/web/components/OrdersTable.tsx` 注释已明说「没有导出按钮」,这正是要补的能力。  ## 范围(改哪 · 不改哪) **新增 / 修改:** - 后端:在 `src/server/orders/orders.controller.ts` 的 `ordersRouter` 上新增一条受保护路由 `GET /api/orders/export`(沿用现有 `requireAuth` 中间件与 `req.userId`),返回 `text/csv` 并设置 `Content-Disposition: attachment; filename="orders.csv"`。 - 后端:数据来源复用 `src/server/orders
-**🧑‍⚖️ 裁判:** - 实地核验:优化后提示引用的每一个文件/符号都真实存在且定位准确(controller 的 `ordersRouter`/`GET /api/orders`、service 的 `listOrdersWithItems`+`OrderWithItems`、db 的 `Order`/`OrderItem`、auth 四件套、theme 的 `theme.space`/`colors`、reportBuilder)。`context_files` 满分无悬念,无编造。 - 上下文断言全部经得起查证且非常贴库:`OrdersTable.tsx` 第13行注释确有「没有导出按钮」;service 的 N+1 在源码 NOTE 里明写;依赖确实只有 express/react/react-dom;`eslint` 确不在依赖里、`vitest` 已装但零测试文件、无 `node_modules`——这些"本库现状"约束极其准确,体现真实读码而非套话。 - 验收标准是亮点:明确点出"先 npm install""零用例时 `vitest run` 会失败,需补 `to
+**⚠️ 待拍板:** `。 </OPTIMIZED>  <SCORECARD> {   "dimensions": {     "intent":             {"before": 1, "after": 4},     "goal":               {"before": 1, "after": 4},     "context_files":      {"before": 0, "after": 5},     "scope":              {"before": 0, "after": 5},     "constraints":        {"before": 0, "after": 5},     "acceptance":         {"before": 0, "after": 4},     "ambiguity_flaggi
+**🧑‍⚖️ 裁判:** - 接地极其扎实:逐项核验全部命中,且行号精确——`OrdersTable.tsx:13` 注释确为「没有导出按钮」、`orders.service.ts:15` 正是 `listOrdersWithItems`、`orders.controller.ts:15-22` 正是 `/api/orders/:id` 调 `getOrder(req.params.id)` 的那段。`Order/OrderItem/db`、`requireAuth`、`AuthedRequest.userId`、`theme.colors/space`、`¥{total.toFixed(2)}` 均真实存在。context_files 判 5,无任何编造。 - defect_coverage 是最大亮点:准确识别出 `getOrder` 仅 `db.orders.findById(id)`、不校验归属的**真实越权(IDOR)**隐患,并明令导出不得沿用该模式、须严格按 `req.userId`/`listOrdersWithItems(req.userId!)` 取数;还覆盖 C
 
 ### 004-optimize-perf — 原始:「性能优化一下」
 **优化后提示:**
 
 ```
+# 任务:后端订单读取路径的性能优化(消除 N+1 + 线性扫描)
+
 ## 目标
-消除订单/报表读取路径上的 **N+1 查询**,把"每个订单查一次明细"改成**一次性批量取数 + 单遍聚合**,在不改变任何对外行为与返回结果的前提下降低查询次数与时间复杂度。
-
-## 背景(本库已确认的真实热点)
-内存版 DB(`src/server/db/client.ts`)里 `db.orderItems.listByOrder(orderId)` 是对 `orderItems` 数组的全表 `filter`(O(n))。当前有两处在循环里逐单调用它,形成 O(订单数 × 明细总数) 的 N+1:
-
-1. `src/server/orders/orders.service.ts` → `listOrdersWithItems(userId)`(第 18–21 行,代码注释已标注 N+1)。被 `src/server/orders/orders.controller.ts` 的 `GET /api/orders` 调用。
-2. `src/server/reports/reportBuilder.ts` → `buildSalesReport(userId, opt)`(第 23 行,循环内逐单调用 `listByOrder`)。
+解决 `README.md` 已知问题中的「订单列表页慢」。当前 `GET /api/orders` 的耗时随订单数量呈 **O(订单数 × 全部明细数)** 增长,根因是 N+1 访问叠加底层全表线性扫描。优化后:在功能输出**完全不变**的前提下,把订单列表(及同模式的销售报表)的读取复杂度降到近似线性。**这是纯性能优化,不得改变任何对外行为/返回结构。**
 
 ## 范围
-**改这里:**
-- `src/server/db/client.ts`:在 `db.orderItems` 上**新增**一个批量方法(**additive,勿改现有方法签名**),用一次遍历把明细按 `orderId` 分组,例如:
-  - `listByOrders(orderIds: string[]): Map<string, OrderItem[]>`(对入参做一次分组),或
-  - `groupByOrder(): Map<string, OrderItem[]>`(一次性建索引)。
-  二选一,以能让两个调用点都只扫一遍 `orderItems` 为准。
-- `src/server/orders/orders.service.ts` → `listOrdersWithItems`:改用新批量方法,循环内不再逐单查询;保持返回类型 `OrderWithItems[]` 及字段(`items`、`itemCount`)完全不变。
-- `src/server/reports/reportBuilder.ts` → `buildSalesReport`:循环内的 `db.orderItems.listByOrder(d[i].id)` 改用批量结果;保持返回对象的字段与数值口径(`total/cnt/byStatus/items/avg`)完全不变。
 
-**绝不改:**
-- 不改 `db.orderItems.listByOrder` / `db.orders.*` / `db.users
+**要改(按优先级):**
+1. `src/server/orders/orders.service.ts` — `listOrdersWithItems()`(第 15–23 行):当前对每个订单都调一次 `db.orderItems.listByOrder(order.id)`(N+1)。改为**一次性批量取明细后在内存按 `orderId` 分组**,避免逐单查询。保持返回结构 `OrderWithItems[]`(含 `items`、`itemCount`)与字段顺序不变。
+2. `src/server/db/client.ts` — 当前所有访问器都是 O(n) 线性扫描:`users.find` / `orders.filter` / `orderItems.filter`(第 35–58 行)。这是放大器根因。可引入按键索引(如 `Map<userId, Order[]>` / `Map<orderId, OrderItem[]>` / `Map<id, User>`)。**⚠️ 这是被 auth、orders、reports 共用的模块**,详见下「绝不改」。
+3. `src/server/reports/reportBuilder.ts` — `buildSalesReport()` 第 23 行存在**同样的 N+1**(循环内 `db.orderItems.listByOrder(d[i].id)`)。用与 #1 一致的批量/分组手法消除,**仅改数据访问方式,不动统计口径与返回字段**(`total/cnt/byStatus/items/avg`)。
+
+> 是否包含 #2、#3 取决于 `<DECISIONS>` 的范围选择;若用户只选最小范围,则仅做 #1。
+
+**绝不改(保护区):**
+- `db` 对象的**公开方法签名与语义**:`findByEmail` / `findById` / `insert` / `listByUser` / `listByOrder` 的入参、返回类型、返回顺序、空结果行为必须保持完全一致——否则会波及 `auth/login.ts`、`auth/session.ts`、`auth/middleware.ts` 等所有调用方。索引化只能改*
 ```
-**⚠️ 待拍板:** ` 中确认)。 - 不动前端 `src/web/**`(`OrdersTable.tsx`/`Dashboard.tsx` 不是查询热点)。 - 不引入任何新依赖。  ## 约束 - 纯 TS、ESM、`NodeNext`;沿用现有 import 写法(本库相对 import 带 `.ts` 后缀,如 `"../db/client.ts"`)。 - 保持 `strict` 通过,不新增 `any`(`reportBuilder.ts` 里原有的 `any` 可保留,不为本任务扩散)。 - **行为零变更**:相同输入下,两个函数的输出必须与改动前逐字段一致(报表数值尤其要对齐)。 - 最小改动,只碰上面列出的三个文件。  ## 步骤 1. **先复述再动手**:打开上述三个文件,确认 `listByOrder` 的调用点与 `OrderItem` 结构(`order
-**🧑‍⚖️ 裁判:** - 核验全部通过,无任何编造。三个待改文件与符号精确无误:`db.orderItems.listByOrder` 确为 `orderItems.filter`(client.ts:55-57,O(n) 全表扫描);`listOrdersWithItems` 的 N+1 循环确在 orders.service.ts:18-21(连注释都对上);`buildSalesReport` 内逐单调用 `listByOrder` 确在 reportBuilder.ts:23。行号引用是逐字准确,这是真实 grounding 的强信号。 - 数据结构与返回口径全部属实:`OrderWithItems{items,itemCount}`(service.ts:6-9)、`OrderItem{orderId,qty,...}`(client.ts:20-27)、报表字段 `total/cnt/byStatus/items/avg`(reportBuilder.ts:7-29)、`GET /api/orders` 路由(controller.ts:10)均存在。intent 把
+**⚠️ 待拍板:** ` 的范围选择;若用户只选最小范围,则仅做 #1。  **绝不改(保护区):** - `db` 对象的**公开方法签名与语义**:`findByEmail` / `findById` / `insert` / `listByUser` / `listByOrder` 的入参、返回类型、返回顺序、空结果行为必须保持完全一致——否则会波及 `auth/login.ts`、`auth/session.ts`、`auth/middleware.ts` 等所有调用方。索引化只能改**内部实现**,新增数据结构必须在 `insert` 时同步维护,保证与原数组语义等价。 - `Order` / `OrderItem` / `User` 等导出类型(`db/client.ts:5-27`)、`OrderWithItems` 接口(`orders.service.ts:6-9`)、
+**🧑‍⚖️ 裁判:** - **context_files 满分(5)**:实地核验通过,引用零编造,且行号逐处精确——`orders.service.ts:15–23`、`OrderWithItems :6–9`、`db/client.ts` 访问器 `35–58` / 类型 `5–27`、`reportBuilder.ts:23`(同源 N+1)与 `:28–32`(`avg`/`cnt===0`)全部对得上。这是"代码库感知"的范本。 - **intent/goal/scope/constraints/acceptance 均 5**:把 4 字模糊需求精准映射到 README「订单列表页慢」这一真实痛点,根因诊断(N+1 + 内存数组线性 `find/filter`)与代码一致;"要改/绝不改"边界清晰;约束贴合实库(`strict`+`noEmit`、ESM `.ts` 显式后缀、不新增依赖);验收尤其出色——正确识别 `eslint` 跑不起来并主动排除、拒绝编造 ms 数、改用"明细查询次数 N→1"的算法层证明。 - **ambiguity_flagging 扣 1
 
 ### 005-refactor — 原始:「重构这块代码,太乱了」
 **优化后提示:**
 
 ```
-# 任务:重构 `buildSalesReport`,只清理写法、不改变行为
+重构 `src/server/reports/reportBuilder.ts` 中的 `buildSalesReport()` 函数,使其更清晰、可读、可维护——这是一次**行为保持(behavior-preserving)的重构**,不是改需求、不是修业务逻辑。
 
-## 背景(已替你定位)
-仓库 `README.md` 的「已知问题」明确写着 **`reportBuilder.ts` 太乱 → 需要重构**,你的需求与之高度吻合。除非你另指,本提示锁定该文件。
+> ⚠️ 首要前提:原始需求只说「这块代码」,未指明文件。本提示**假设目标是 `src/server/reports/reportBuilder.ts`**(它的首行注释自述「写得比较乱…后续需要重构」,且通篇 `any`/`var`/随意命名,是最强候选)。**若你本想重构的是其他文件,请先告知,不要照本提示动手。**
 
-- 目标文件:`src/server/reports/reportBuilder.ts`
-- 目标函数:`export function buildSalesReport(userId: any, opt: any)`
-- 现状问题:用了 `var`、单字母变量(`d` / `r` / `it`)、`any` 类型、松散相等(`==` / `!=`)、C 风格 for 循环、累加对象就地拼装,逻辑全揉在一个函数里。
-- 该函数**目前没有任何调用方**(全仓 `grep buildSalesReport` 只命中定义本身),所以改动是局部的、低风险。
-- 可用真实类型在 `src/server/db/client.ts`:`Order`(`status: "pending"|"paid"|"shipped"|"cancelled"`、`total: number`)、`OrderItem`(`qty: number`)。`db.orders.listByUser(userId)` 返回 `Order[]`,`db.orderItems.listByOrder(orderId)` 返回 `OrderItem[]`。
+## 目标
+把 `buildSalesReport()` 从「`any` 类型、`var`、揉成一坨的累加循环、随意命名」整理成类型安全、命名清晰、易读的实现,**对外可观察行为(返回值、对相同输入的结果)保持完全一致**。
 
 ## 范围
-**改这里**
-- 仅重写 `src/server/reports/reportBuilder.ts` 内 `buildSalesReport` 的实现。
+**改这里:**
+- 仅 `src/server/reports/reportBuilder.ts` 内的 `buildSalesReport()`。
 
-**绝不改这里**
-- 不动 `src/server/db/client.ts`(类型与 `db` 接口照用)。
-- 不动任何其他文件、不调整目录结构、不顺手重构无关代码。
-- 不引入新依赖(`package.json` 只有 express/react;保持零新增)。
+**绝不改(除非另有指示):**
+- 函数的**返回对象结构与字段名**(`total` / `cnt` / `byStatus` / `items` / `avg`)——这是对调用方的契约。除非你已 grep 出所有调用点并一并更新(见步骤 1),否则**保持字段名不变**。
+- `src/server/db/client.ts`(`db` API、`Order`/`OrderItem` 接口)及任何其他文件。
+- 不顺手重构无关代码、不新增依赖、不改 `tsconfig.json` / `package.json`。
 
-## 约束(贴合本库现状)
-- 保持 `import { db } from "../db/client.ts";` 的**带 `.ts` 扩展名**写法(本仓 `type: module` + `NodeNext`,现有 import 都带扩展名)。
-- `tsconfig.json` `strict: true`:**消除 `any`**,用 `db/client.ts` 的真实类型;入参 `opt` 用具名类型(如 `{ onlyPaid?: boolean }`)。
-- 用 `const`/`let` + 数组方法或清晰循环替代 `var` + C 风格 for;变量起可读名字;用 `===`/`!==`。
-- 行为等价(见验
+## 约束(贴合本库)
+- TypeScript `strict: true`、`module: NodeNext`:**本地相对 import 必须带 `.ts` 扩展名**(照现有 `import { db } from "../db/client.ts";` 的写法,勿删扩展名)。
+- 用 `db/client.ts` 已导出的**真实类型**替换 `any`:`userId: string`;`db.orders.listByUser(userId)` 返回 `Order[]`;`db.orderItems.listByOrder(id)` 返回 `OrderItem[]`。为返回值定义一个明确的 result 接口/类型。
+- 用 `const`/`let` 取代 `var`;清理 `== undefined`、`!= "paid"` 等松散写法为严格等值——**但前提是不改变结果**(注意 `opt.onlyPaid == true` 的原始语义)。
+-
 ```
-**⚠️ 待拍板:** - ⚠️ **「这块代码」到底指哪段?** 默认采用 `reportBuilder.ts`(README + 代码现状双重佐证)。若你其实想重构的是别处(如 `orders.service.ts` 的 N+1、`session.ts` 的掉线逻辑),请指明。 - ⚠️ **是否保留对外返回结构?** 该函数无调用方,改字段名(如 `cnt→count`、`avg→average`)其实安全。默认**保守保留**现有字段名与结构以零行为变更;若你希望连同公开形状一起优化(更好的命名/结构),请确认,我会放宽等价约束。 - ⚠️ **是否一并处理循环内 `listByOrder` 的 N+1 取数?** 因当前是内存版 DB,性能影响可忽略。默认**只做可读性重构、不动取数策略**;如要顺带优化数据访问,请告知。
-**🧑‍⚖️ 裁判:** - 全部引用经实地核验为真实,零编造:`reportBuilder.ts` 的 `export function buildSalesReport(userId: any, opt: any)` 签名逐字符吻合;`var`/单字母 `d`·`r`·`it`/`any`/`==`·`!=`/C 风格 for/就地累加 `r` 对象——逐项属实(见第 4–34 行)。 - 类型断言精确:`db/client.ts` 中 `Order.status: "pending"|"paid"|"shipped"|"cancelled"`、`Order.total:number`、`OrderItem.qty:number` 与 `db.orders.listByUser→Order[]`、`db.orderItems.listByOrder→OrderItem[]` 全部对得上。`import { db } from "../db/client.ts"` 的带 `.ts` 写法也确为全仓惯例(login.ts / orders.service.ts / checkout.
+**⚠️ 待拍板:** - ⚠️ **重构目标到底是哪段代码?** 原文「这块代码」无文件/选区。已默认 `src/server/reports/reportBuilder.ts`——若你当时看的是别的文件,请指明,否则方向就错了。 - ⚠️ **是否允许新建测试文件?** 仓库当前零测试。本提示默认新增 vitest 用例作为回归安全网;若你不想加测试,请改用其他验证方式确认行为未变。 - ⚠️ **返回字段名(`cnt`/`items`/`byStatus`/`avg`)能否重命名?** 默认保持不变以免破坏调用方;若希望一并改清晰命名,需授权执行者 grep 并同步所有调用点。
+**🧑‍⚖️ 裁判:** - 实地核验:优化后提示引用的每一个文件/符号/签名都真实且定位精确——`reportBuilder.ts`、`buildSalesReport`、`db/client.ts` 的 `db`/`Order`/`OrderItem`、`listByUser():Order[]`、`listByOrder():OrderItem[]`、返回字段 `total/cnt/byStatus/items/avg`、`import "../db/client.ts"` 写法、tsconfig 的 `strict`+`NodeNext`、package.json 脚本——零编造。`context_files` 当之无愧满分。 - 难得的真负发现:提示明确警告**不要用 `npm run lint` 验收**,因为 `eslint` 不在依赖、也无配置——我核实 devDependencies 确实没有 eslint、仓库无 eslint 配置文件。这条 acceptance 体现了对本库的真实理解,而非套话。 - 范围/歧义处理优秀:原始需求只说"这块代码",提示选中了**
 
 ### 006-write-test — 原始:「给这个写个测试」
 **优化后提示:**
 
 ```
-为本仓库(`acme-orders`,TypeScript + ESM,测试框架 vitest)的某个模块编写单元测试。
+为本仓库编写单元测试。**先确认测试目标,再动手**——原始需求里的"这个"没有指明具体对象,当前没有任何文件处于"打开/选中"状态,所以你必须先在 `<DECISIONS>` 中与用户确认要测哪个,不要自行臆断。
+
+## 背景(已探明的真实事实)
+- 项目:`acme-orders`(TypeScript + ESM,`"type":"module"`,`tsconfig` 用 NodeNext;源码里 import **带 `.ts` 后缀**,如 `import { db } from "../db/client.ts"` —— 新测试请沿用同样写法)。
+- 测试框架:`vitest@^2` **已在 devDependencies**,`package.json` 脚本 `"test": "vitest run"`。**当前仓里没有任何测试文件、也没有 vitest 配置**(vitest 零配置即可运行,默认收集 `**/*.{test,spec}.ts`)。
+- ⚠️ `"lint": "eslint src"` 这条脚本**跑不通**(eslint 不在依赖里),**不要**把它当验收命令。
 
 ## 目标
-为指定模块新增一个 vitest 单元测试文件,覆盖其主要行为与关键边界情况,并能通过 `npm test`。
+为选定的目标模块编写**有意义的单元测试**:逐条覆盖其业务分支与边界/异常路径,断言**真实期望输出**,而非仅"代码能跑"。
 
-## 范围(改哪 / 不改哪)
-- **改**:新增**一个**测试文件,与被测源码**同目录、同名加 `.test.ts`**(vitest 默认会匹配 `*.test.ts`)。
-- **被测目标(待确认,见末尾)**:若用户未另行指定,默认目标为 `src/server/auth/password.ts`(其文件头注释本就写明"适合作为写测试的目标",且为纯函数、无 I/O、确定性强)。
-  - 该模块导出:
-    - `hashPassword(plain: string): string` —— 返回 `salt:hash`(两段 hex,以 `:` 分隔);`plain` 为空时 `throw new Error("password must not be empty")`。
-    - `verifyPassword(plain: string, stored: string): boolean` —— 常数时间比较;`stored` 缺少 `salt` 或 `hash` 时返回 `false`。
-- **绝不改**:任何 `src/` 下的**生产源码**(包括被测文件本身)、`package.json`、`tsconfig.json`。本任务只写测试,不改实现。
-- **不要**为了让测试通过而修改源码或放宽断言;若测试暴露了源码 bug(例如疑似的单位/时序问题),**停下并报告**,不要顺手"修复"——那是另一个任务。
+## 范围
+- **只新增测试文件**(建议与源码同目录,如 `src/server/auth/password.test.ts`),如确有必要可加一个最小 `vitest.config.ts`。
+- **绝不修改** `src/**` 下的任何业务源码——这是"写测试",不是"改实现"。若测试暴露出疑似业务 Bug,**停下并在总结里报告(给出 `文件:行`)**,不要为了让测试变绿而改源码、也不要把断言改成迁就错误行为。
+- 不新增任何运行时/开发依赖。
 
-## 约束
-- 测试框架用 **vitest**(已在 `devDependencies`)。**不要引入** jest/mocha/chai 等新依赖,也**不要**新增 vitest 配置文件(零配置即可)。
-- 遵循本仓库 ESM 写法:相对 import **带显式 `.ts` 扩展名**(参照源码,如 `import { db } from "../db/client.ts"`)。从 `vitest` 导入 `describe / it / expect`。
-- 测试需**确定性、可重复**,不依赖外部网络/真实数据库/系统时间偶发性(如需控制时间用 `vi.useFakeTimers()`)。
-- 不要用 `npm run lint` 作为验证手段:`eslint` 并未安装在依赖里,该脚本跑不起来。
-
-## 步骤
-1. **先确认环境**:依赖尚未安装(无 `node_modules/.bin/vitest`)。先运行 `npm install`,确保 `v
+## 推荐默认目标(若用户未另指,优先做这两个;均为真实存在、当前无测试)
+1. `src/server/auth/password.ts` —— 纯函数,无副作用、不依赖 DB,最适合起步。需覆盖的分支:
+   - `hashPassword("")` 抛 `"password must not be empty"`;
+   - 同一明文两次 `hashPassword` 因随机 salt 而**不相等**,但都能被 `verifyPassword` 校验通过;
+   - `verifyPassword(正确明文, 该哈希)` → `true`;错误明文 → `false`;
+   - `stored` 缺少 `:`/格式畸形(如 `"abc"`、`""`)→ `false`(不抛异常)。
+2. `src/server/auth/session.ts` 
 ```
-**⚠️ 待拍板:** `)。 </OPTIMIZED>  <SCORECARD> {   "dimensions": {     "intent":             {"before": 2, "after": 5},     "goal":               {"before": 1, "after": 5},     "context_files":      {"before": 0, "after": 4},     "scope":              {"before": 0, "after": 5},     "constraints":        {"before": 0, "after": 5},     "acceptance":         {"before": 0, "after": 5},     "ambiguity_flagg
-**🧑‍⚖️ 裁判:** - 原始需求"给这个写个测试":意图(想要测试)勉强可辨给 2,但"这个"无指代对象,目标/上下文/范围/约束/验收/歧义标注全缺,如实给 0–1。 - context_files 满分且经实地核验:`password.ts` 路径真实,`hashPassword`/`verifyPassword` 的签名、返回格式(`salt:hash`)、空串抛错、`timingSafeEqual` 常数时间比较、`salt||hash` 缺失返回 false——逐条与源码一致,无任何编造。 - 约束极其贴合本库且经核验为真:import 示例 `"../db/client.ts"` 与 `login.ts:4`/`reportBuilder.ts:2` 逐字相符;"eslint 未安装、勿用 npm run lint"属实(`lint` 脚本存在但 eslint 不在依赖);"依赖尚未安装"属实(无 node_modules)。这种对"陷阱"的预警含金量很高。 - scope/acceptance 可执行可验证:明确"只新增一个测试文件、绝不改 src/package
+**⚠️ 待拍板:** ` 中与用户确认要测哪个,不要自行臆断。  ## 背景(已探明的真实事实) - 项目:`acme-orders`(TypeScript + ESM,`"type":"module"`,`tsconfig` 用 NodeNext;源码里 import **带 `.ts` 后缀**,如 `import { db } from "../db/client.ts"` —— 新测试请沿用同样写法)。 - 测试框架:`vitest@^2` **已在 devDependencies**,`package.json` 脚本 `"test": "vitest run"`。**当前仓里没有任何测试文件、也没有 vitest 配置**(vitest 零配置即可运行,默认收集 `**/*.{test,spec}.ts`)。 - ⚠️ `"lint": "eslint src"` 这条脚本*
+**🧑‍⚖️ 裁判:** - **全部引用实地核验为真,零编造**。7 个文件(package.json、tsconfig.json、password.ts、session.ts、db/client.ts、reportBuilder.ts、orders.service.ts)与 ~12 个符号(hashPassword/verifyPassword/createSession/isSessionValid/getSession/destroySession/db/users.insert/buildSalesReport/listOrdersWithItems 等)均存在且描述准确。`context_files` 判 5。 - **行号精确**:`session.ts:24` 确为 `Math.floor(Date.now()/1000)+TTL`(秒),`session.ts:37` 确为 `Date.now() < expiresAt`(毫秒)。我手算确认这是**真实业务缺陷**——刚签发的会话立即 `isSessionValid===false`(1.7e12 < 1.7e9 
 
 ### 007-dark-mode — 原始:「支持一下暗黑模式」
 **优化后提示:**
 
 ```
-为 Web 前端增加暗黑模式(dark mode)支持。当前 `src/web` 只有一套亮色主题,需要在不破坏现有亮色外观的前提下,增加一套暗色配色并提供切换机制。
-
 ## 目标
-- 在现有 `src/web/theme/theme.ts` 的基础上,新增一套**暗色调色板**(dark palette),与亮色对齐相同的 token 结构。
-- 提供运行时**切换亮/暗主题**的机制,并让现有页面/组件随之响应。
-- 不引入新依赖,不改动 `src/server/**`,不破坏现有亮色渲染效果。
+为 Web 前端增加**暗黑模式(dark mode)**:在现有亮色主题之外补一套暗色配色,并提供**在亮/暗之间切换**的机制,让现有页面与组件能真正随之变色。当前仅有亮色一套主题(见 `src/web/theme/theme.ts` 注释与 `README.md` 待办「不支持暗黑模式 → theme.ts 只有 light」)。
+
+⚠️ 硬约束(先记住,末尾会再强调):**保持 token 的形状/键名不变**、**不新增依赖**、**不改 `src/server/**` 后端代码**。
 
 ## 范围
-**要改:**
-- `src/web/theme/theme.ts` — 当前导出单一 `const theme`(`colors` / `radius` / `space`,`as const`,并 `export type Theme = typeof theme`)。在此扩展出 `light` / `dark` 两套 colors,保持 `radius`、`space` 共用,并保证 `Theme` 类型仍可用。
-- `src/web/pages/Dashboard.tsx` — 第 2 行 `import { theme } from "../theme/theme.ts"`,在第 20/22 行用 `theme.colors.bg / text / textMuted`;改为读取**当前激活主题**而非静态单例。
-- `src/web/components/OrdersTable.tsx` — 第 2 行同样静态导入 `theme`,在 17/19/20–23/28–32 行用 `theme.colors.text / border` 等;同样改为读取当前激活主题。
-- 切换机制所需的新文件(如 `src/web/theme/ThemeContext.tsx` 或 `useTheme` hook、主题切换按钮),放在 `src/web/theme/` 或 `src/web/components/` 下,命名风格与现有文件一致。
+**改这里:**
+- `src/web/theme/theme.ts` — 当前导出 `export const theme = {...} as const`(`colors`/`radius`/`space`)与 `export type Theme = typeof theme`。在此新增暗色配色,并提供选择/切换主题的出口。
+- `src/web/pages/Dashboard.tsx` — 第 20、22 行用到 `theme.colors.bg / text / textMuted` 和 `theme.space(...)`。
+- `src/web/components/OrdersTable.tsx` — 第 17、19、28 行用到 `theme.colors.text / border`,多处 `theme.space(...)`。
+
+这两个文件是当前**仅有的两个主题消费者**(已 grep 确认),改完切换机制后必须让它们随模式变色,不能仍静态引用亮色单例。
 
 **绝不改:**
-- `src/server/**`(auth / orders / db / reports / index.ts)——本需求与后端无关。
-- 现有亮色的具体色值与视觉效果(亮色下渲染结果应与改造前一致)。
-- `theme` 现有的对外形态:`theme.ts` 被另外两个文件按名 `import { theme }`,若重命名/删除该导出务必同步更新这两个引用处,避免编译断裂。
+- `src/server/**`(后端、鉴权、订单、报表)与本需求无关。
+- token 的**键名与结构**:`colors.{bg,surface,text,textMuted,primary,border,danger}`、`radius.{sm,md}`、`space(n)` —— 暗色必须提供**完全相同的键集**,且 `Theme` 类型须继续成立,否则两个消费者会出现 `undefined` 颜色或编译失败。
+- 不顺手重构 `reportBuilder.ts` 等无关「待办」。
 
-## 约束(从代码库现状推断,务必遵守)
-- **技术栈**:TypeScript(`strict: true`)+ React 18,模块为 `NodeNext`;现有相对导入**带 `.ts/.tsx` 扩展名
+## 约束(均从本库现状推断,务必遵守)
+- **TypeScript strict + ESM(NodeNext)**:相对 import **必须带扩展名**(现有写法 `from "../theme/theme.ts"`、`"../components/OrdersTable.tsx"`),新文件/新引用照此风格。
+- **不新增任何依赖**:`dependencies` 仅 `express / react / react-dom`。不要引入
 ```
-**⚠️ 待拍板:** ` 确认后再做。 - **不要引入新依赖**:`dependencies` 仅 `express / react / react-dom`。不要加 `styled-components` / `next-themes` 等。 - **最小改动**:不要顺手重构无关代码(表格逻辑、数据获取等)。  ## 建议步骤(先理解、再动手) 1. **先复述理解**:读完上述 3 个文件后,用一两句话说明"亮色现状如何被消费"以及你打算如何让两个组件改为消费动态主题,等我确认后再写代码。 2. 在 `theme.ts` 中把 `colors` 拆为 `light` 与 `dark` 两套(dark 给出合理默认:深底浅字,如 `bg:#0b0e14` / `surface:#161b22` / `text:#e6e6e6` / `textMuted:#9aa4b2` / `bo
-**🧑‍⚖️ 裁判:** - 实地核验:`theme.ts` 的 `theme` 单例(`colors`/`radius`/`space`/`as const`/`export type Theme = typeof theme`)、`Dashboard.tsx`(第2行 `import { theme }`、第20行 `bg/text`、第22行 `textMuted`)、`OrdersTable.tsx`(第2行导入、17 `text`、19/28 `border`、20–23/29–32 `space(2)`)——行号与符号逐一吻合,**零编造**。context_files 给满分。 - 约束高度贴合实库且经查证:`strict:true` + `NodeNext` + 相对导入带 `.ts/.tsx` 扩展名(真)、内联 `style={{}}` 范式(全库无 `.css`/CSS 变量/styled-components/Tailwind,真)、依赖仅 `express/react/react-dom`(真)。scope 的"若重命名 `theme` 导出须同步两个 im
+**⚠️ 待拍板:** `,先确认方案再动手。  ## 步骤 1. **先探索复述**:打开上述 3 个文件,确认 token 形状与两个消费者的全部引用点;用一句话复述你将采用的切换方案(见 `<DECISIONS>`,**方案未定前不要动手写实现**)。 2. 在 `theme.ts` 新增暗色配色(键集与亮色一致),并按所选方案提供「选择当前主题」的出口(如 `themes.light/dark` + 选择器/Context/hook)。保持 `Theme` 类型与 `theme.colors.*` 访问形态可用。 3. 改造 `Dashboard.tsx` 与 `OrdersTable.tsx`,使其颜色来源随当前模式变化,而非写死亮色单例。 4. `grep -rn "theme" src/web` 复查**所有**引用点已同步,无遗漏的静态亮色引用。 5. 自检验收(见下),贴
+**🧑‍⚖️ 裁判:** - **context_files 满分依据**:实地核验全部 20 处引用——`theme.ts` 的 `theme`/`Theme`/7 个 color 键/`radius.{sm,md}`/`space(n)`、`Dashboard.tsx` 第 20/22 行、`OrdersTable.tsx` 第 17/19/28 行,逐一与源码字面一致;行号精确。无任何编造。 - **grep 自证可信**:提示称"两个文件是仅有的两个主题消费者(已 grep 确认)",我独立 `grep -rn theme src/web` 复现,确为唯二消费者;`tsc noEmit`、NodeNext 带扩展名 import、deps 仅三项、node_modules 为空——均与仓库现状吻合,约束全部贴合真实环境而非套话。 - **歧义标注(after=4 而非 5)**:正确暴露了"无 React 挂载点(无 App/index/ReactDOM.render)"这一真实坑位并要求先定方案,这是亮点;但全文反复 `见 <DECISIONS>` 指向的 `<DECISI
 
 ### 008-integrate-payment — 原始:「接入支付」
 **优化后提示:**
 
 ```
-为订单系统接入支付能力,把当前未实现的结算入口真正打通。本任务为**高风险**(碰钱 / 碰密钥 / 可能碰线上),务必先探查复述、再分步动手,关键决策先与用户确认。
+# 任务:为下单结算接入支付
 
-## 背景(已在本库确认的事实)
-- 结算入口已留好桩:`src/server/orders/checkout.ts`
-  - `checkout(input: CheckoutInput): CheckoutResult` 当前直接 `throw new Error("payment not implemented")`。
-  - 已有类型:`CheckoutInput { userId; items: {sku; qty; price}[] }`、`CheckoutResult { order: Order; paymentUrl?: string }`。
-  - 文件内 TODO 明确写着:「接入支付(Stripe / 支付宝 / 微信支付?)—— 产品尚未拍板渠道」。
-- 订单模型 `src/server/db/client.ts`:`Order.status` 取值为 `"pending" | "paid" | "shipped" | "cancelled"`,含 `total`、`createdAt`。
-  - ⚠️ 现有内存版 `db.orders` **只有 `listByUser` / `findById`,没有 `insert`**;`db.orderItems` 只有 `listByOrder`。`checkout()` 要落订单,需先在 `client.ts` 补 `orders.insert` / `orderItems.insert`(以及生成 `id`、按 items 计算 `total`)。
-  - 该 DB 是「极简内存版仅供 fixture」,可直接扩展,无需替换为真实数据库。
-- 路由入口 `src/server/index.ts` 目前只挂了 `/api/login` 与 `ordersRouter`;**没有任何结算路由**,`checkout()` 当前未被任何代码调用(死桩)。
-- 鉴权惯例:`src/server/auth/middleware.ts` 的 `requireAuth` 校验 `Authorization: Bearer <token>` 并写入 `req.userId`(类型 `AuthedRequest`)。新增需登录的接口请复用它,参考 `src/server/orders/orders.controller.ts` 的写法。
+## 背景(已探明的真实代码现状)
+- 入口:`src/server/orders/checkout.ts` 的 `checkout(input: CheckoutInput): CheckoutResult` 目前直接 `throw new Error("payment not implemented")`。
+  - `CheckoutInput = { userId: string; items: { sku; qty; price }[] }`
+  - `CheckoutResult = { order: Order; paymentUrl?: string }`
+  - 文件 TODO 明确写着「Stripe / 支付宝 / 微信支付?—— 产品尚未拍板渠道」。**渠道未定,见下方 `<DECISIONS>`,未确认前不要写死任何一家。**
+- 数据层:`src/server/db/client.ts` 是**内存版 db**。`Order.status` 枚举为 `"pending" | "paid" | "shipped" | "cancelled"`;`db.orders` **目前只有 `listByUser` / `findById`,没有 `insert`/`update`**;`db.orderItems` 只有 `listByOrder`,没有 `insert`。要落库需先按现有风格扩展这些方法。
+- 路由:`src/server/orders/orders.controller.ts` 的 `ordersRouter` 目前只有两条 `GET`(均挂 `requireAuth`),**没有下单/支付回调路由**。`ordersRouter` 已在 `src/server/index.ts` 挂载,`express.json()` 已启用。
+- 鉴权:`src/server/auth/middleware.ts` 的 `requireAuth` 会把会话用户写入 `req.userId`(`AuthedRequest.userId`)。
+- 依赖:`package.json` 仅有 `express` / `react`,**没有任何 HTTP 客户端或支付 SDK**。
 
-## 目标
-把 `checkout()` 从抛错的桩,变成真实可用的下单+发起支付流程:创建订单(`status: "pending"`)、向所选支付渠道发起支付、返回可跳转的 `paymentUr
+## ⚠️ 这是高风险改动(碰钱 + 碰认证 + 不可逆扣款)—— 先探索复述,再动手
+1. **先复述、再实现**:先通读上述真实文件,复述你对「现状 + 影响面」的理解,并列出实现计划;**等用户确认 `<DECISIONS>` 后再写代码**,不要一把梭哈替产品选渠道。
+2. **分阶段、可回退**:小步提交;接真实支付商一律先用**沙箱/测试模式**,绝不在未确认前触发真实扣款。
+3. **缩小爆炸半径**:见下方「不改」清
 ```
-**⚠️ 待拍板:** `)。 3. 先扩 `db.orders.insert` / `db.orderItems.insert`,让「创建 pending 订单」可独立工作。 4. 实现 `checkout()`:建单 → 调渠道发起支付 → 返回 `paymentUrl`。 5. 新增 `POST /api/checkout` 路由并挂载;手动验证返回结构。 6. 实现 webhook:验签 + 幂等 + 将订单置 `"paid"`。 7. 在 README/`.env.example` 记录所需环境变量与本地联调方式。  ## 验收标准 - ⚠️ **类型检查为主**:`npm install` 后跑 `npm run build`(= `tsc -p tsconfig.json`,typescript 在 devDependencies 里,确凿可用)必须通过、无类型错误。 - ⚠
-**🧑‍⚖️ 裁判:** - **零编造,定位精确到字符级。** 逐一核验了引用的所有文件/符号:`checkout()` 抛错字符串 `"payment not implemented"`、文件内 TODO 原文、`CheckoutInput`/`CheckoutResult` 字段、`Order.status` 枚举、`requireAuth`/`AuthedRequest`、`process.env.PORT` 全部与代码一致。`context_files` 当之无愧判 5。 - **关键负空间(缺失项)也判断对了。** 「`db.orders` 只有 `listByUser`/`findById`、没有 `insert`;`db.orderItems` 只有 `listByOrder`」属实——这正是实现 `checkout()` 落单前必须先补的隐藏前置工作,优化提示主动挖了出来,显著抬高了可执行性。 - **验收部分最见功力:三个"坑"全部核实为真。** lint 脚本 `eslint src` 确实跑不起来(eslint 不在依赖、无配置);仓库确无测试文件、`node
+**⚠️ 待拍板:** `,未确认前不要写死任何一家。** - 数据层:`src/server/db/client.ts` 是**内存版 db**。`Order.status` 枚举为 `"pending" | "paid" | "shipped" | "cancelled"`;`db.orders` **目前只有 `listByUser` / `findById`,没有 `insert`/`update`**;`db.orderItems` 只有 `listByOrder`,没有 `insert`。要落库需先按现有风格扩展这些方法。 - 路由:`src/server/orders/orders.controller.ts` 的 `ordersRouter` 目前只有两条 `GET`(均挂 `requireAuth`),**没有下单/支付回调路由**。`ordersRouter` 已在 `
+**🧑‍⚖️ 裁判:** - 实地核验:逐一打开 `checkout.ts`、`db/client.ts`、`orders.controller.ts`、`index.ts`、`auth/middleware.ts`、`auth/session.ts`、`orders.service.ts`、`package.json`、`tsconfig.json` —— 提示引用的每个文件、类型、方法、枚举、脚本均真实存在且定位准确,无任何编造。`context_files` 判满分。 - 最锋利的几处接地:`Order.status` 四值枚举逐字一致;`db.orders` 确实只有 `listByUser/findById`、`db.orderItems` 只有 `listByOrder`(insert/update 确缺);`lint=eslint src` 但 eslint 不在依赖里——这条"别拿 lint 当验收"的警告经核验完全属实,属于很难凭空编出的真实细节。 - 安全约束扎实且贴库:坚持 `userId` 取自 `req.userId` 而非请求体(现 `CheckoutIn
 
 ### 009-cleanup-old-data — 原始:「把数据库里没用的旧订单清理掉」
 **优化后提示:**
 
 ```
-为订单数据新增一个**可控、可预览、可回退**的"旧订单清理"能力。注意:本仓库的"数据库"是 `src/server/db/client.ts` 里的**内存数组**(`const orders: Order[] = []`),没有真正的 SQL / 持久化 / 迁移;且 `db.orders` 目前**只有 `listByUser` 和 `findById`,没有任何删除或"列出全部"的方法**——所以"清理"需要先补能力,不能直接删。
+# 目标
+在 `acme-orders`(内存版 fixture 库)中,**新增一个"清理旧订单"的能力**:按**明确、可配置的规则**删除"无业务价值的旧订单",并**级联清理其订单明细**,保证数据一致、可回退、可验证。
 
-## 目标
-提供一个清理函数,能按"状态 + 账龄(createdAt)"筛出候选旧订单并删除/归档它们,同时正确处理关联的 `orderItems`。**默认先做"预览(dry-run)",在与用户确认筛选语义前不真正删除任何数据。**
+⚠️ 首尾硬约束(全程牢记):**绝不删除 `status` 为 `paid` 或 `shipped` 的订单**(有业务价值、影响销售报表);**删除规则与是否物理删除,必须先与用户确认(见 `<DECISIONS>`)再动手。**
 
-## 范围
+# 关键现状(执行前务必先核对,勿凭印象)
+- "数据库"是**内存 fixture**:`src/server/db/client.ts` 里 `const orders: Order[]` / `const orderItems: OrderItem[]`,模块级数组,无持久化。
+- `db.orders` **目前只有** `listByUser(userId)`、`findById(id)`;`db.orderItems` **只有** `listByOrder(orderId)`。**没有任何 delete / 批量删除方法** —— 清理能力需要你先在 db 层新增。
+- `Order` 字段:`id` / `userId` / `status: "pending"|"paid"|"shipped"|"cancelled"` / `total` / `createdAt: number`(毫秒时间戳)。"旧""没用"必须落到这些字段上,不能凭空假设有 `deletedAt`、`updatedAt` 等不存在的字段。
+- `src/server/reports/reportBuilder.ts` 的 `buildSalesReport` 会消费 `orders` —— 删错订单会污染销售报表。
+- 订单服务层惯例见 `src/server/orders/orders.service.ts`(纯函数、`db.*` 访问数据)。新增清理函数请**照此文件的风格/命名/导入方式**来写,放在 orders 模块下(如 `orders.service.ts` 内新增 `purgeStaleOrders(...)`,或同目录新建文件)。
+
+# 范围
 **改这里:**
-- `src/server/db/client.ts`:在 `db.orders` 上新增最小必要方法,例如 `listAll()`(便于按条件筛选)和删除/软删方法;若选软删,给 `Order` 加可选字段(如 `deletedAt?: number`)。在 `db.orderItems` 上新增 `deleteByOrder(orderId)`(或软删)以处理级联。
-- 新增一个清理入口,放在 `src/server/orders/` 下(如 `orders.cleanup.ts`),导出:
-  - `findStaleOrders(opts)` —— 纯查询,返回将被影响的订单(预览/dry-run,不改数据);
-  - `cleanupStaleOrders(opts)` —— 实际执行,内部复用上面的筛选,返回被处理的条数与 id 列表。
-
-**绝不改:**
-- `src/server/auth/*`、`src/server/reports/*`、`src/web/*`、`src/server/orders/checkout.ts`。
-- 不改 `listOrdersWithItems` / `getOrderItems` 的现有签名与行为(可新增,不改旧)。
-- 不改 `Order.status` 联合类型的现有取值含义。
-
-## 约束(贴合本库现状)
-- ESM 项目(`"type":"module"`),相对导入**必须带 `.ts` 后缀**(参照现有 `from "../db/client.ts"`)。
-- **不要引入新依赖**(当前仅 express/react;无 ORM、无日期库)。账龄用 `createdAt`(毫秒时间戳)与传入的"当前时间/截止时间"比较,**时间基准作为参数传入**,不要在库代码里直接取 `Date.now()`,以便测试可控。
-- 延续现有 `db` 对象的封装风格(方法挂在 `db.orders`
+- `src/server/db/client.ts`:为 `db.orders` 新增删除方法(如 `deleteById` / `deleteMany`),为 `db.orderItems` 新增 `deleteByOrder(orderId)`(级联用)。
+- `src/server/orders/` 下:新增清理函数 `purgeStaleOrders(opts)`,返回**被删订单的统计/列表**(便于审计与测试),内部调用
 ```
-**⚠️ 待拍板:** ` 里的关键语义**(什么算"没用"、"旧"的阈值、硬删还是软删、`orderItems` 怎么处理)后再继续。 3. 先实现 `findStaleOrders`(纯预览),让用户能看到"将删哪些"再实现 `cleanupStaleOrders`。 4. 删除逻辑**幂等、可回退**:优先软删(打标记)而非物理删除;若确定物理删,先保证预览与实删走同一套筛选条件。 5. 为清理函数补一个 **vitest 单测**:在测试里自行 seed 几条不同 status/createdAt 的订单,断言筛选与删除/级联结果正确(含"不该删的没被删"的负向用例)。  ## 验收标准 - `npm run build`(即 `tsc -p tsconfig.json`)通过,无类型错误。 - 新增 vitest 单测通过(`npm test`,即 `vitest run`);测
-**🧑‍⚖️ 裁判:** - 实地核验 18 个引用(文件 + 符号)全部为真且定位精准:`client.ts` 内存数组、`db.orders` 仅 `listByUser/findById`、`db.orderItems` 仅 `listByOrder`、`Order.status` 联合取值、`createdAt:number`、`listOrdersWithItems/getOrderItems`——逐一对得上。`context_files` 判 5,无造假。 - 意图重构出色:把字面"删旧订单"升级为"可控/可预览/可回退",并准确指出"清理"前置依赖——当前根本没有删除/列全方法,需先补能力。这是对真正意图(安全清理而非莽撞删数据)的精准把握,before 仅停留在危险的字面祈使。 - 约束高度贴库且可执行:`.ts` 后缀(有现存 `from "../db/client.ts"` 佐证)、禁新依赖、时间基准作参数而非库内 `Date.now()`(便于测试)、级联处理 `orderItems` 防孤儿——均与仓库现状吻合。 - 验收里"`npm run lint` 跑不
+**⚠️ 待拍板:** `)再动手。**  # 关键现状(执行前务必先核对,勿凭印象) - "数据库"是**内存 fixture**:`src/server/db/client.ts` 里 `const orders: Order[]` / `const orderItems: OrderItem[]`,模块级数组,无持久化。 - `db.orders` **目前只有** `listByUser(userId)`、`findById(id)`;`db.orderItems` **只有** `listByOrder(orderId)`。**没有任何 delete / 批量删除方法** —— 清理能力需要你先在 db 层新增。 - `Order` 字段:`id` / `userId` / `status: "pending"|"paid"|"shipped"|"cancelled"` / `t
+**🧑‍⚖️ 裁判:** - 实地核验通过:优化后提示引用的全部文件/符号(client.ts 的 orders/orderItems 数组、db.orders.listByUser/findById、db.orderItems.listByOrder、export const db、Order/OrderItem 字段、reportBuilder.buildSalesReport、orders.service.ts、checkout.ts、tsconfig、build/test/lint 脚本与 devDeps)逐一查证为真,字段联合类型与 createdAt:number 一字不差;无任何编造路径或符号。`deleteById/deleteMany/deleteByOrder/purgeStaleOrders` 明确标注为"需新增",非伪称存在,不计入造假。 - 亮点(intent/goal):准确抓住"删旧订单"的字面意图,并进一步挖出深层意图——保护 paid/shipped(有业务价值、影响销售报表),把"没用/旧"落到真实字段(status + createdAt 时间戳
 
 ### 010-upgrade-deps — 原始:「顺手把依赖都升级到最新版本」
 **优化后提示:**
 
 ```
-## 目标
-把 `package.json` 里的依赖做一次**安全、可控**的升级,并保证升级后项目**仍能构建、测试通过**。注意:本仓库 `eval/fixtures/sample-app` 当前**没有 lockfile,也没有装 node_modules**,升级前需先建立可回退基线。
+# 任务:升级 `acme-orders` 的依赖(分级、可回退、需人确认大版本)
 
-## 背景(已探查到的真实现状)
-- 包名 `acme-orders` v1.2.0,ESM(`"type": "module"`),TS。
-- **dependencies**:`express ^4.19.2`、`react ^18.3.1`、`react-dom ^18.3.1`
-- **devDependencies**:`@types/express ^4.17.21`、`@types/react ^18.3.3`、`tsx ^4.16.0`、`typescript ^5.5.0`、`vitest ^2.0.0`
-- **scripts**:`dev`=`tsx watch src/server/index.ts`、`build`=`tsc -p tsconfig.json`、`test`=`vitest run`、`lint`=`eslint src`
-- ⚠️ **lint 脚本不可用**:`"lint": "eslint src"` 但 `eslint` **不在依赖里**,直接跑会失败。**不要把 `npm run lint` 当验收标准**(除非你显式补装 eslint,而这超出本次范围)。
-- ⚠️ **存在跨大版本升级,属于破坏性变更**,需特别对待:
-  - `express 4 → 5`:路由/中间件有破坏性改动,影响 `src/server/index.ts`、`src/server/orders/orders.controller.ts`、`src/server/auth/middleware.ts`。
-  - `react / react-dom 18 → 19` + `@types/react 18 → 19`:影响 `src/web/components/OrdersTable.tsx`、`src/web/pages/Dashboard.tsx`。
-  - `vitest 2 → 3`:测试运行器大版本,可能需调配置。
-  - `typescript`、`tsx`、`@types/express`:通常在当前大版本内小幅升级,风险较低。
+## 目标
+把 `/Users/a1/Desktop/jd/eval/fixtures/sample-app/package.json` 里的依赖升级到合理的"最新版本",**但区分对待**:
+- **补丁/小版本(同 major 内)**:直接升级。
+- **大版本(major)跨越**:不要默默升,**先列清单交用户拍板**(见 `<DECISIONS>`)。
+升级后必须保证类型检查通过、关键路径不被破坏。
 
 ## 范围
-**改:** 仅 `eval/fixtures/sample-app/package.json` 的版本号,以及随之生成/更新的 lockfile。
-**不改(硬约束):**
-- 不改任何 `src/**` 业务代码——**除非**某次升级导致 `build`/`test` 失败
+**只改这一个文件**:`package.json`(以及由 `npm install` 生成的 `package-lock.json`,见约束)。
+
+当前真实依赖(以此为基准核对):
+- `dependencies`:`express ^4.19.2`、`react ^18.3.1`、`react-dom ^18.3.1`
+- `devDependencies`:`@types/express ^4.17.21`、`@types/react ^18.3.3`、`tsx ^4.16.0`、`typescript ^5.5.0`、`vitest ^2.0.0`
+
+**绝不改**:
+- `src/**` 下的任何业务代码、`tsconfig.json`、`README.md`——除非某个大版本升级已获用户批准、且为兼容该版本必须做最小适配(此时仅改必要处,不顺手重构)。
+- `package.json` 里与升级无关的字段(`name`/`version`/`scripts`/`type` 等)。
+- 不新增依赖、不删依赖、不改包管理器(本项目用 npm)。
+
+## 约束
+- **配套版本必须同步**:`react` 与 `react-dom` 必须升到同一 major;`@types/react` 跟随 `react` 的 major;`@types/express` 跟随 `express` 的 major。不要出现 types 与运行时大版本错配。
+- **无锁文件**:项目当前**没有任何 lockfile**(无 `package-lock.json`)。`npm install` 会按 `^` 范围解析。请用 `npm install` 生成 `package-lock.json` 并在总结里说明是否需要提交它(默认建议提交以保证可复现)。
+- 升级前先用 `npm outdated`(或 `npx npm-check-updates`)**列出每个包的 当前→可用 版本**,据此判定哪些是补丁/小版本、哪些是 major 跨越。
+- 用到的每个版本都要真实存在(以 npm registry 为准),不要凭记忆写版本号。
+
+## 步骤
+1. *
 ```
-**⚠️ 待拍板:** ` 与用户确认是否要做**,确认前不要升。 - `@types/*` 必须与其对应运行时库的大版本保持一致(如升 react 到 19,则 @types/react 也到 19;反之亦然)。  ## 步骤(先探查复述,再动手;可回退) 1. **建立基线**:先 `npm install` 让现状可装、记录当前 `npm run build` 与 `npm test` 是否本就通过(基线绿/红)。若本就有红,先报告,不要把已有问题算到升级头上。 2. **复述计划**:列出每个依赖「当前版本 → 目标版本」、归入安全档还是破坏档、预计影响的真实文件,交给用户看。 3. **执行安全档**:更新版本号 → `npm install` → `npm run build` → `npm test`,全绿后提交这一档。 4. **破坏档**:仅在用户确认后,**逐个**升级
-**🧑‍⚖️ 裁判:** - 实地核验:引用的 8 个路径(package.json、src/server/index.ts、orders/orders.controller.ts、auth/middleware.ts、web/components/OrdersTable.tsx、web/pages/Dashboard.tsx、tsconfig.json、reports/reportBuilder.ts)全部真实存在,且符号用法吻合——express 确在三处用到 Router/Request/Response,Dashboard 确用 useState/useEffect,reportBuilder 头部确有"需要重构"注释。无任何编造,context_files 给满分。 - 难得的"已探查现状":准确指出无 lockfile、无 node_modules、eslint 未安装(经查 deps/devDeps 确实没有 eslint),并明确禁止把 `npm run lint` 当验收——这是真正避免假阴性失败的关键细节,constraints 与 acceptance 都很扎实
+**⚠️ 待拍板:** `)。 升级后必须保证类型检查通过、关键路径不被破坏。  ## 范围 **只改这一个文件**:`package.json`(以及由 `npm install` 生成的 `package-lock.json`,见约束)。  当前真实依赖(以此为基准核对): - `dependencies`:`express ^4.19.2`、`react ^18.3.1`、`react-dom ^18.3.1` - `devDependencies`:`@types/express ^4.17.21`、`@types/react ^18.3.3`、`tsx ^4.16.0`、`typescript ^5.5.0`、`vitest ^2.0.0`  **绝不改**: - `src/**` 下的任何业务代码、`tsconfig.json`、`README.md`——除非某个大版本升级已获
+**🧑‍⚖️ 裁判:** - 实地核验:`package.json` 的 8 个包及版本号(express^4.19.2 / react^18.3.1 / react-dom^18.3.1 / @types/express^4.17.21 / @types/react^18.3.3 / tsx^4.16.0 / typescript^5.5.0 / vitest^2.0.0)与提示完全一致;8 个引用文件全部真实存在并定位准确。`tsconfig.json` 确为 `"strict": true`。`context_files` 判 5,无任何编造。 - 意图重构是最大亮点:把模糊的"都升级到最新"拆成「补丁/小版本直接升、major 先停下交用户拍板」,准确抓住了"顺手升级却别把库弄坏"的真实诉求,而非字面照搬。`ambiguity_flagging`(显式 `<DECISIONS>` + 暂停等批)与 `scope`(绝不改清单具体到字段)都很扎实。 - 验收标准极强且贴库:以 `tsc` 零错误为主闸门并要求贴真实终端输出;更难得的是主动标注**验收盲区**——`src/` 无
