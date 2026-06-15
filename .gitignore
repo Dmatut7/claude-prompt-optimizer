@@ -1,5 +1,7 @@
 node_modules/
 dist/
+# 构建产物装到用户级 ~/.claude/;仓库不放命令/技能(避免在本仓里重复注册 /优化)
+.claude/
 *.log
 .DS_Store
 # eval raw outputs can be large / contain local paths; keep curated reports only

@@ -13,12 +13,12 @@
 ## 安装
 
 ```bash
-npm run build:cmd        # 从引擎生成斜杠命令 /优化、/optimize 与 skill 版
-npm run install:cmd      # 安装到 ~/.claude/(命令 + skill,全局可用)
+npm run build:cmd        # 从引擎生成命令到 dist/(/优化、/optimize)
+npm run install:cmd      # 构建并安装到 ~/.claude/commands/(全局可用)
 # 或仅当前项目:bash scripts/install.sh --project
 ```
 
-安装后有三种用法、**同源同引擎**:斜杠命令 `/优化`、英文别名 `/optimize`,以及一个 **skill「优化」**——你直接描述含糊需求时,模型会择机调用它先帮你优化再执行。
+安装后两个命令、**同源同引擎**:`/优化` 和英文别名 `/optimize`。命令构建到 `dist/` 再装到用户级 `~/.claude/`(仓库本身不放命令),所以**任何项目里 `/优化` 都只出现一个**。
 
 ## 使用
 
@@ -52,9 +52,9 @@ npm run install:cmd      # 安装到 ~/.claude/(命令 + skill,全局可用)
 
 ```
 engine/optimize-prompt.md      # ★ 优化引擎(唯一事实来源)
-commands/优化.template.md       # 斜杠命令模板(含交互流程)
-scripts/build-command.ts       # 把引擎注入模板 → .claude/commands/优化.md
-scripts/install.sh             # 安装命令到 ~/.claude/ 或当前项目
+commands/*.template.md         # 斜杠命令模板(中文 /优化 + 英文 /optimize,含交互流程)
+scripts/build-command.ts       # 把引擎注入模板 → dist/commands/*.md
+scripts/install.sh             # 把 dist/ 命令安装到 ~/.claude/ 或当前项目
 eval/rubric.md                 # 清晰度评分卡
 eval/corpus/*.json             # 评测语料(粗糙需求样本)
 eval/run-eval.ts               # 用 claude -p 跑语料并打分,产出报告

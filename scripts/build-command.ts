@@ -12,14 +12,14 @@ import { fileURLToPath } from "node:url";
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 
 const ENGINE_PATH = join(ROOT, "engine", "optimize-prompt.md");
-const CMD_DIR = join(ROOT, ".claude", "commands");
-const SKILL_DIR = join(ROOT, ".claude", "skills", "优化");
+// 构建产物写到 dist/(不是会被 Claude Code 扫描的 .claude/),由 install.sh 再装到
+// 用户级 ~/.claude/commands/。这样仓库本身不注册命令 → 任何项目里 /优化 只出现一个。
+const DIST_DIR = join(ROOT, "dist", "commands");
 
-/** 中文命令 /优化、英文别名 /optimize、以及 skill 版,全部共用同一引擎(单一事实来源)。 */
+/** 中文命令 /优化 与英文别名 /optimize 共用同一引擎(单一事实来源)。 */
 const TARGETS = [
-  { template: join(ROOT, "commands", "优化.template.md"), out: join(CMD_DIR, "优化.md") },
-  { template: join(ROOT, "commands", "optimize.template.md"), out: join(CMD_DIR, "optimize.md") },
-  { template: join(ROOT, "skills", "优化.skill.template.md"), out: join(SKILL_DIR, "SKILL.md") },
+  { template: join(ROOT, "commands", "优化.template.md"), out: join(DIST_DIR, "优化.md") },
+  { template: join(ROOT, "commands", "optimize.template.md"), out: join(DIST_DIR, "optimize.md") },
 ];
 
 const PLACEHOLDER = "{{ENGINE}}";

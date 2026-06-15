@@ -8,17 +8,18 @@
 
 ## ★ 单一事实来源(改东西前必读)
 
-**`engine/optimize-prompt.md` 是优化逻辑的唯一事实来源。** 三个交付形态都由它生成:
+**`engine/optimize-prompt.md` 是优化逻辑的唯一事实来源。** 两个命令都由它生成:
 
 ```
-engine/optimize-prompt.md  ──(scripts/build-command.ts 注入)──▶  .claude/commands/优化.md      (/优化)
-                                                              ├▶  .claude/commands/optimize.md   (/optimize,英文别名)
-                                                              └▶  .claude/skills/优化/SKILL.md    (skill,模型择机调用)
+engine/optimize-prompt.md  ──(scripts/build-command.ts 注入)──▶  dist/commands/优化.md      (/优化)
+                                                              └▶  dist/commands/optimize.md   (/optimize,英文别名)
+                              scripts/install.sh:dist/commands/* ──▶ ~/.claude/commands/(用户级,全局)
 ```
 
 - **要改优化行为 → 只改 `engine/optimize-prompt.md`**,然后 `npm run build:cmd` 重新生成。
-- `.claude/commands/*.md` 与 `.claude/skills/优化/SKILL.md` 是**自动生成物,别手改**(会被覆盖)。
-- wrapper(交互流程/语言)在 `commands/*.template.md` 与 `skills/优化.skill.template.md`,占位符 `{{ENGINE}}`。
+- `dist/commands/*.md` 是**自动生成物,别手改**(会被覆盖);`dist/` 已 gitignore。
+- wrapper(交互流程/语言)在 `commands/*.template.md`,占位符 `{{ENGINE}}`。
+- **为什么构建到 `dist/` 而非 `.claude/`**:Claude Code 会扫描仓库里的 `.claude/commands` 与 `.claude/skills`;若把生成命令放那儿,又装到 `~/.claude/`,在本仓里 `/优化` 就会重复出现。故仓库不放命令(`.claude/` 已 gitignore),只装到用户级。**不再提供 skill 形态**(它与 `/优化` 命令同名,会在 `/` 面板里重复)——如需"模型自动唤起",再加一个**改名**的 skill。
 - 评测脚本 `eval/run-eval.ts` 也直接读同一引擎 → 改引擎能立刻用评测量化。
 
 ## 目录
@@ -26,10 +27,10 @@ engine/optimize-prompt.md  ──(scripts/build-command.ts 注入)──▶  .cl
 ```
 engine/optimize-prompt.md   # ★ 引擎(改这里)
 commands/*.template.md       # 命令模板(中/英)
-skills/优化.skill.template.md# skill 模板
-scripts/build-command.ts     # 引擎→3 形态;build-command.test.ts 测纯函数
+scripts/build-command.ts     # 引擎→dist/commands/*;build-command.test.ts 测纯函数
 scripts/make-examples.ts     # 从评测产物生成 docs/EXAMPLES.md
-scripts/install.sh           # 装命令+skill 到 ~/.claude/ 或 ./.claude/
+scripts/install.sh           # 把 dist/ 命令装到 ~/.claude/ 或 ./.claude/
+dist/commands/*.md           # 构建产物(gitignore);install 的来源
 eval/optimize-prompt 的评测:
   rubric.md                  # 8 维清晰度评分卡(满分 40)
   corpus/*.json              # 语料(粗糙需求样本;含 cwd 指向 fixture)
@@ -46,7 +47,7 @@ docs/EXAMPLES.md             # 真实 before→after 示例(npm run examples 重
 ## 常用命令
 
 ```bash
-npm run build:cmd                  # 引擎 → 3 形态(改引擎后必跑)
+npm run build:cmd                  # 引擎 → dist/commands(改引擎后必跑)
 npm test                           # 单测(score + build-command 纯函数)
 npm run typecheck                  # tsc(已排除 eval/fixtures 与 eval/.cache)
 npm run eval -- --judge --concurrency 4   # ★ 标准自测:全量语料 + 独立裁判
