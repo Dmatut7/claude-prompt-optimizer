@@ -22,4 +22,4 @@
 ```json
 { "found": ["D1","D3", "..."], "missed": ["..."], "false_positives": ["简述每个误报"] }
 ```
-`found` + `missed` 必须正好covers D1–D10 全部 10 个 id。
+`found` + `missed` 必须正好覆盖答案键里全部 17 个 id(D1–D17),不重不漏。
