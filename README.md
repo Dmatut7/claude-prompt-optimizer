@@ -13,10 +13,12 @@
 ## 安装
 
 ```bash
-npm run build:cmd        # 从引擎生成斜杠命令
-npm run install:cmd      # 安装到 ~/.claude/commands/(全局可用)
+npm run build:cmd        # 从引擎生成斜杠命令 /优化、/optimize 与 skill 版
+npm run install:cmd      # 安装到 ~/.claude/(命令 + skill,全局可用)
 # 或仅当前项目:bash scripts/install.sh --project
 ```
+
+安装后有三种用法、**同源同引擎**:斜杠命令 `/优化`、英文别名 `/optimize`,以及一个 **skill「优化」**——你直接描述含糊需求时,模型会择机调用它先帮你优化再执行。
 
 ## 使用
 

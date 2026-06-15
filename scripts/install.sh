@@ -20,14 +20,24 @@ if [[ ! -f "$SRC_DIR/优化.md" ]]; then
 fi
 
 if [[ "${1:-}" == "--project" ]]; then
-  DEST_DIR="$(pwd)/.claude/commands"
+  DEST_BASE="$(pwd)/.claude"
 else
-  DEST_DIR="$HOME/.claude/commands"
+  DEST_BASE="$HOME/.claude"
 fi
 
-mkdir -p "$DEST_DIR"
+# 1) 斜杠命令
+mkdir -p "$DEST_BASE/commands"
 for c in "${CMDS[@]}"; do
-  cp "$SRC_DIR/$c" "$DEST_DIR/$c"
-  echo "✓ 已安装 $DEST_DIR/$c"
+  cp "$SRC_DIR/$c" "$DEST_BASE/commands/$c"
+  echo "✓ 已安装 $DEST_BASE/commands/$c"
 done
-echo "  在 Claude Code 里输入  /优化 <你的需求>  或  /optimize <your request>  即可使用。"
+
+# 2) skill 版(供模型择机调用)
+if [[ -f "$REPO_ROOT/.claude/skills/优化/SKILL.md" ]]; then
+  mkdir -p "$DEST_BASE/skills/优化"
+  cp "$REPO_ROOT/.claude/skills/优化/SKILL.md" "$DEST_BASE/skills/优化/SKILL.md"
+  echo "✓ 已安装 $DEST_BASE/skills/优化/SKILL.md"
+fi
+
+echo "  在 Claude Code 里输入  /优化 <你的需求>  或  /optimize <your request>  即可使用;"
+echo "  或直接描述含糊需求,模型会择机调用「优化」技能。"

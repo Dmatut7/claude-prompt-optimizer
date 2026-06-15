@@ -13,11 +13,13 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 
 const ENGINE_PATH = join(ROOT, "engine", "optimize-prompt.md");
 const CMD_DIR = join(ROOT, ".claude", "commands");
+const SKILL_DIR = join(ROOT, ".claude", "skills", "优化");
 
-/** 中文命令 /优化 与英文别名 /optimize 共用同一引擎。 */
+/** 中文命令 /优化、英文别名 /optimize、以及 skill 版,全部共用同一引擎(单一事实来源)。 */
 const TARGETS = [
   { template: join(ROOT, "commands", "优化.template.md"), out: join(CMD_DIR, "优化.md") },
   { template: join(ROOT, "commands", "optimize.template.md"), out: join(CMD_DIR, "optimize.md") },
+  { template: join(ROOT, "skills", "优化.skill.template.md"), out: join(SKILL_DIR, "SKILL.md") },
 ];
 
 const PLACEHOLDER = "{{ENGINE}}";
@@ -42,8 +44,8 @@ export function buildCommand(engine: string, template: string): string {
 
 function main(): void {
   const engine = readFileSync(ENGINE_PATH, "utf8");
-  mkdirSync(CMD_DIR, { recursive: true });
   for (const { template, out } of TARGETS) {
+    mkdirSync(dirname(out), { recursive: true });
     const built = buildCommand(engine, readFileSync(template, "utf8"));
     writeFileSync(out, built, "utf8");
     console.log(`✓ 已生成 ${out} (${built.length} 字符)`);
