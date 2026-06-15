@@ -84,6 +84,35 @@ const BUGS: Bug[] = [
     replace: "if (this.endsAt && this.endsAt > new Date()) {",
     note: "促销过期判断反向:endsAt 在过去不再返回 false → 已过期促销仍生效",
   },
+  // ── round 33 追加:散布到更多模块(配合"宽请求",测规模/覆盖 headroom)──
+  {
+    id: "R10",
+    file: `${SVC}/services/stock-level.service.ts`,
+    find: "stockOnHand: stockLevel.stockOnHand + change",
+    replace: "stockOnHand: stockLevel.stockOnHand - change",
+    note: "库存更新符号反了(+change→−change)→ 入库当出库,库存调整方向相反",
+  },
+  {
+    id: "R11",
+    file: `${SVC}/services/promotion.service.ts`,
+    find: "if (promotion.perCustomerUsageLimit <= usageCount) {",
+    replace: "if (promotion.perCustomerUsageLimit < usageCount) {",
+    note: "每客户用券上限 off-by-one(<=→<)→ 恰好用满的客户还能多用一次",
+  },
+  {
+    id: "R12",
+    file: `${SVC}/helpers/active-order/active-order.service.ts`,
+    find: "order = await strategy.createActiveOrder(ctx, strategyInput);",
+    replace: "order = strategy.createActiveOrder(ctx, strategyInput);",
+    note: "漏 await:createActiveOrder 的 Promise 被当成 Order → 后续解引用错乱",
+  },
+  {
+    id: "R13",
+    file: `${SVC}/helpers/order-calculator/order-calculator.ts`,
+    find: "            if (order.subTotal !== totalBeforePromotions) {\n                // Finally, re-calculate taxes because the promotions may have\n                // altered the unit prices, which in turn will alter the tax payable.\n                await this.applyTaxes(ctx, order, activeTaxZone);\n            }",
+    replace: "            // (promotions applied above)",
+    note: "【语义/缺失】删掉'促销改价后重算税'的兜底 → 促销后仍用改价前税基,税额算错(需懂税/促销次序才看得出)",
+  },
 ];
 
 function main(): void {
