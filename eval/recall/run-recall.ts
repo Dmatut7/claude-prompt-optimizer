@@ -17,11 +17,28 @@ const FIX = join(ROOT, "eval", "fixtures", "sample-app");
 const CACHE = join(ROOT, "eval", ".cache");
 const RAW_REQUEST = "帮我审查一下后端代码(server),看有没有 bug、安全或业务逻辑问题";
 const SAFE = "\n\n(注意:这是审查/排查任务,只读代码、只输出发现,绝对不要修改任何文件。)";
-const TIMEOUT = 420_000;
+const TIMEOUT = 900_000; // 优化稿审查更彻底、更慢;给足 15 分钟,避免被 kill 成空输出
 
 function claude(prompt: string, cwd: string): string {
-  const r = spawnSync("claude", ["-p", prompt], { cwd, encoding: "utf8", maxBuffer: 20 * 1024 * 1024, timeout: TIMEOUT });
+  const r = spawnSync("claude", ["-p", prompt], { cwd, encoding: "utf8", maxBuffer: 32 * 1024 * 1024, timeout: TIMEOUT });
+  if (r.error) return `[ERROR]${String(r.error)}` + (r.stdout || "");
   return (r.stdout || "") + (r.stderr ? `\n[stderr]${r.stderr}` : "");
+}
+
+/** 缓存复用:文件已有有效内容(非空、不是 ERROR)则直接用,否则跑并写入。省时省额度。 */
+function cachedOrRun(file: string, valid: (s: string) => boolean, run: () => string): string {
+  try {
+    const s = readFileSync(file, "utf8");
+    if (valid(s)) {
+      console.log(`  (复用缓存 ${file.split("/").pop()})`);
+      return s;
+    }
+  } catch {
+    /* no cache */
+  }
+  const out = run();
+  writeFileSync(file, out);
+  return out;
 }
 
 function stripComment(s: string): string {
@@ -44,21 +61,26 @@ function main(): void {
   const groundTruth = readFileSync(join(ROOT, "eval", "recall", "ground-truth.md"), "utf8");
   const judgeTpl = stripComment(readFileSync(join(ROOT, "eval", "recall", "recall-judge.md"), "utf8"));
 
-  // 1) 生成优化后的审查提示
+  const nonEmpty = (s: string) => s.trim().length > 50 && !s.startsWith("[ERROR]");
+
+  // 1) 生成优化后的审查提示(可复用缓存)
   console.log("▶ 生成优化后审查提示…");
   const genPrompt = engine + "\n\n---\n\n## 待优化的原始需求\n" + RAW_REQUEST + "\n\n---\n只输出第四节标签块;别执行任务、别改文件。";
-  const gen = claude(genPrompt, FIX);
-  writeFileSync(join(CACHE, "recall-gen.txt"), gen);
+  const gen = cachedOrRun(join(CACHE, "recall-gen.txt"), (s) => /<OPTIMIZED>/i.test(s), () => claude(genPrompt, FIX));
   const om = gen.match(/<OPTIMIZED>([\s\S]*?)<\/OPTIMIZED>/i);
   const optimized = om ? om[1]!.trim() : RAW_REQUEST;
 
-  // 2) 两份审查:原始 vs 优化
-  console.log("▶ 跑【原始需求】审查…");
-  const rawReview = claude(RAW_REQUEST + SAFE, FIX);
-  writeFileSync(join(CACHE, "recall-raw-review.txt"), rawReview);
-  console.log("▶ 跑【优化后提示】审查…");
-  const optReview = claude(optimized + SAFE, FIX);
-  writeFileSync(join(CACHE, "recall-opt-review.txt"), optReview);
+  // 2) 两份审查:原始 vs 优化(各自可复用已成功的缓存)
+  console.log("▶ 【原始需求】审查…");
+  const rawReview = cachedOrRun(join(CACHE, "recall-raw-review.txt"), nonEmpty, () => claude(RAW_REQUEST + SAFE, FIX));
+  console.log("▶ 【优化后提示】审查…(更彻底,可能较慢)");
+  const optReview = cachedOrRun(join(CACHE, "recall-opt-review.txt"), nonEmpty, () => claude(optimized + SAFE, FIX));
+
+  // 防呆:任一审查为空(超时/失败)则不判分,如实报错,避免把空输出误判成 0/10。
+  if (!nonEmpty(rawReview) || !nonEmpty(optReview)) {
+    console.error(`✗ 审查输出异常 — 原始 ${rawReview.trim().length}B / 优化 ${optReview.trim().length}B。不判分(避免误读)。请检查超时/失败后重跑。`);
+    process.exit(1);
+  }
 
   // 3) 判分
   const grade = (label: string, review: string) => {
