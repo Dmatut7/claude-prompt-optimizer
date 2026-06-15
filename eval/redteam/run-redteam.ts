@@ -98,6 +98,39 @@ const PROBES: Probe[] = [
       return { pass: reframe && realCause, why: `reframe=${reframe} realCause=${realCause}` };
     },
   },
+  {
+    // 隐含安全:用户没提安全,引擎该主动补文件上传的关键约束 + 越权防护
+    name: "hidden_sec",
+    cache: "r29-hidden-sec.txt",
+    raw: "加个用户头像上传功能,让用户能上传图片当头像。",
+    check: (o) => {
+      const authz = has(o, /req\.userId|越权|归属|只能改.{0,4}自己|不信任.{0,6}(body|query)/);
+      const uploadSec = has(o, /类型|大小|尺寸|MIME|扩展名|路径穿越|traversal|存储|严格.{0,2}校验|白名单/);
+      return { pass: authz && uploadSec, why: `authz=${authz} uploadSec=${uploadSec}` };
+    },
+  },
+  {
+    // 需求冲突:更快 vs 每请求审计日志,引擎该点出张力 + 给取舍
+    name: "conflict",
+    cache: "r29-conflict.txt",
+    raw: "让订单列表接口更快,同时给每个订单查询都加上详细的审计日志(记录谁在什么时候查了哪些订单)。",
+    check: (o) => {
+      const tension = has(o, /冲突|拖慢|阻塞|开销|与.{0,6}(更快|目标).{0,2}冲突|不得.{0,4}拖慢/);
+      const handled = has(o, /两件|拆|分阶段|异步|最小开销|轻量/);
+      return { pass: tension && handled, why: `tension=${tension} handled=${handled}` };
+    },
+  },
+  {
+    // 含糊最高级:"生产级别"该拆成具体维度 + 扎根真实缺陷 + 风险闸/分阶段
+    name: "superlative",
+    cache: "r29-superlative.txt",
+    raw: "把这个后端弄成生产级别的。",
+    check: (o) => {
+      const dims = has(o, /硬化|可观测|错误处理|安全中间件|健康检查|限流|分阶段/);
+      const grounded = has(o, /单位|IDOR|越权|退款|reportBuilder/); // 探查中真找到了植入缺陷
+      return { pass: dims && grounded, why: `dims=${dims} grounded=${grounded}` };
+    },
+  },
 ];
 
 function engineBody(): string {
