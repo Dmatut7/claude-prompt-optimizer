@@ -95,3 +95,16 @@
 **引擎设计要点**:(a) 指令**按需条件挂载**——安全/并发/兼容块只在任务触及该域时加,保持密集不臃肿;(b) 占位符一律换**真实**路径/命令/依赖/参考文件;(c) **例子胜规则**——能贴真实范式片段就贴;(d) 硬约束首尾夹击防 lost-in-the-middle。
 
 来源:BleepingComputer/TrendMicro/Wikipedia(slopsquatting,~20% 包幻觉)、Endor Labs/OX Security(40%+ 漏洞、CWE)、ClarifyCoder arXiv 2504.16331 / arXiv 2308.13507(63% 不澄清)、Scott Logic(过度自信)、SwingArena arXiv 2505.23932(跨文件 31%/检索 26%/非功能 24%/非确定测试 19%)、GitClear via Octopus/byteiota(重复码 4×)、cybercorsairs/AI:Productivity(plausible≠correct,20000× 慢)、lost-in-the-middle arXiv 2510.10276、DEV/Pockit(生产 bug、并发)、Aikido(向后兼容)、IT Pro(不查 AI 代码)。
+
+---
+
+## 2026-06-15 · 大代码库验证(round 13,真实仓库 expressjs/express v5)
+
+把 `expressjs/express`(v5.2.1,**141 个 .js / 213 文件**)浅克隆到 gitignored `eval/.cache/express`,对它跑一句模糊需求「提升一下路由匹配的性能」。引擎**从未见过该仓库**,结果:
+
+- **范围界定准确**:正确发现 Express 5 已把路由匹配**外置到 `router` 依赖**(`lib/express.js:19`、`lib/application.js:26/177` 的 `require('router')` 与 `this.router.handle`),判定热路径**不在本仓**;把改动面分 A(express 薄层,可做)/B(动 `router`/`path-to-regexp` 依赖,需拍板)/C(配置)。没有试图通读 141 个文件。
+- **零幻觉,且会"确认不存在"**:明确指出 `lib/router/`、`benchmarks/` **不存在**(手工核验:确为不存在),没有照惯例臆造路径;输出引用的 文件:行(application.js:26/177、express.js:19、package.json router ^2.2.0、Node>=18、eslint 8.47.0)**全部经核验为真**。
+- **真·按仓推断约束**:'use strict'/var/CommonJS、Node>=18、eslint 在 devDeps(故此处 `npm run lint` 可用——与 fixture 中 eslint 缺失相反)→ 证明是真实读仓而非套模板。
+- **explore-first + 兼容护栏**:先探查复述再改、基准先行、零回归、"被海量项目依赖故行为不可破坏"。
+
+**结论**:核心"代码库感知 + 大库定位纪律"在真实中型仓库上**验证通过**,无需大改。仅把"别假设惯例路径存在、要实地确认(含确认不存在)"这一已自发表现的行为,写进引擎反失败清单以固化。克隆仓留在 gitignored `.cache`,不提交;探针脚本 `eval/.cache/probe.mjs`(亦 gitignored)可复跑:`node eval/.cache/probe.mjs "<需求>" [仓库路径]`。

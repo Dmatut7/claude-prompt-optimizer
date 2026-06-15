@@ -14,5 +14,5 @@
     "forceConsistentCasingInFileNames": true
   },
   "include": ["eval/**/*.ts", "scripts/**/*.ts"],
-  "exclude": ["node_modules", "eval/fixtures/**"]
+  "exclude": ["node_modules", "eval/fixtures/**", "eval/.cache/**"]
 }
