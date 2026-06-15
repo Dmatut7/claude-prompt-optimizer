@@ -10,6 +10,7 @@ export const DIMENSIONS = [
   { key: "constraints", label: "约束" },
   { key: "acceptance", label: "验收标准" },
   { key: "ambiguity_flagging", label: "歧义标注" },
+  { key: "defect_coverage", label: "业务缺陷覆盖" },
 ] as const;
 
 export type DimensionKey = (typeof DIMENSIONS)[number]["key"];

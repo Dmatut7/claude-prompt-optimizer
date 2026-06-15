@@ -25,7 +25,8 @@ const SAMPLE = `
     "scope":              {"before": 0, "after": 5},
     "constraints":        {"before": 1, "after": 4},
     "acceptance":         {"before": 0, "after": 5},
-    "ambiguity_flagging": {"before": 0, "after": 5}
+    "ambiguity_flagging": {"before": 0, "after": 5},
+    "defect_coverage":    {"before": 0, "after": 4}
   }
 }
 </SCORECARD>
@@ -53,11 +54,11 @@ test("parseEngineOutput 提取所有标签", () => {
   assert.ok(p.scorecard);
 });
 
-test("totals 汇总正确", () => {
+test("totals 汇总正确(8 维)", () => {
   const p = parseEngineOutput(SAMPLE);
   const t = totals(p.scorecard!);
-  assert.equal(t.before, 2 + 1 + 0 + 0 + 1 + 0 + 0);
-  assert.equal(t.after, 5 + 5 + 4 + 5 + 4 + 5 + 5);
+  assert.equal(t.before, 2 + 1 + 0 + 0 + 1 + 0 + 0 + 0);
+  assert.equal(t.after, 5 + 5 + 4 + 5 + 4 + 5 + 5 + 4);
   assert.ok(t.after <= MAX_TOTAL);
 });
 
@@ -70,7 +71,7 @@ test("分数越界被 clamp 到 0..5", () => {
     `{"dimensions":{"intent":{"before":-3,"after":99},"goal":{"before":1,"after":2},` +
       `"context_files":{"before":0,"after":0},"scope":{"before":0,"after":0},` +
       `"constraints":{"before":0,"after":0},"acceptance":{"before":0,"after":0},` +
-      `"ambiguity_flagging":{"before":0,"after":0}}}`,
+      `"ambiguity_flagging":{"before":0,"after":0},"defect_coverage":{"before":0,"after":0}}}`,
   );
   assert.equal(r.card!.dimensions.intent.before, 0);
   assert.equal(r.card!.dimensions.intent.after, 5);
@@ -80,6 +81,7 @@ test("缺维度时报告 error 且补 0", () => {
   const r = parseScorecard(`{"dimensions":{"intent":{"before":1,"after":4}}}`);
   assert.ok(r.error?.includes("缺少维度"));
   assert.equal(r.card!.dimensions.goal.before, 0);
+  assert.equal(r.card!.dimensions.defect_coverage.after, 0);
 });
 
 test("非法 JSON 返回 error 而非抛异常", () => {
@@ -95,8 +97,10 @@ test("缺 SCORECARD 标签时给出明确错误", () => {
   assert.ok(completeness(p) < 1);
 });
 
-test("评分卡含全部 7 个维度", () => {
-  assert.equal(DIMENSIONS.length, 7);
+test("评分卡含全部 8 个维度,满分 40", () => {
+  assert.equal(DIMENSIONS.length, 8);
+  assert.equal(MAX_TOTAL, 40);
+  assert.ok(DIMENSIONS.some((d) => d.key === "defect_coverage"));
 });
 
 const JUDGE_SAMPLE = `
@@ -109,7 +113,8 @@ const JUDGE_SAMPLE = `
     "scope":              {"before": 0, "after": 4},
     "constraints":        {"before": 0, "after": 4},
     "acceptance":         {"before": 0, "after": 4},
-    "ambiguity_flagging": {"before": 0, "after": 5}
+    "ambiguity_flagging": {"before": 0, "after": 5},
+    "defect_coverage":    {"before": 0, "after": 4}
   }
 }
 </SCORECARD>
@@ -125,7 +130,7 @@ test("parseJudgeOutput 解析评分卡+扎根+notes", () => {
   const j = parseJudgeOutput(JUDGE_SAMPLE);
   assert.ok(j.scorecard);
   assert.equal(j.scorecardError, undefined);
-  assert.equal(totals(j.scorecard!).after, 5 + 4 + 5 + 4 + 4 + 4 + 5);
+  assert.equal(totals(j.scorecard!).after, 5 + 4 + 5 + 4 + 4 + 4 + 5 + 4);
   assert.deepEqual(j.grounding, { referenced: 5, verifiedReal: 5, fabricated: [] });
   assert.ok(j.notes?.includes("session.ts"));
 });

@@ -43,7 +43,8 @@
     "scope":              {"before": 0, "after": 0},
     "constraints":        {"before": 0, "after": 0},
     "acceptance":         {"before": 0, "after": 0},
-    "ambiguity_flagging": {"before": 0, "after": 0}
+    "ambiguity_flagging": {"before": 0, "after": 0},
+    "defect_coverage":    {"before": 0, "after": 0}
   }
 }
 </SCORECARD>

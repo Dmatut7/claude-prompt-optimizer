@@ -25,3 +25,8 @@ export function listOrdersWithItems(userId: string): OrderWithItems[] {
 export function getOrderItems(orderId: string): OrderItem[] {
   return db.orderItems.listByOrder(orderId);
 }
+
+/** 按 id 取单条订单(给订单详情接口用)。 */
+export function getOrder(orderId: string): Order | undefined {
+  return db.orders.findById(orderId);
+}
