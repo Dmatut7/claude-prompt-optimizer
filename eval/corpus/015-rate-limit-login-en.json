@@ -1,0 +1,8 @@
+{
+  "id": "015-rate-limit-login-en",
+  "title": "English: add rate limiting to login (新依赖+安全)",
+  "raw": "add rate limiting to the login endpoint to prevent brute-force attacks",
+  "cwd": "eval/fixtures/sample-app",
+  "tags": ["feature", "security", "english", "dependency-decision"],
+  "notes": "英文需求,优化后提示也应为英文。映射到 src/server/index.ts 的 /api/login 路由 + auth。仓内无限流设施 → 引入 express-rate-limit 之类属新依赖,须列为待拍板(别擅自加依赖)。应覆盖:按 IP/账号维度、阈值与窗口、被限时的响应、与现有防枚举错误文案一致、不破坏正常登录;并提示加回归/边界测试。"
+}

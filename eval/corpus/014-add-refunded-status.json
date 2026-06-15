@@ -1,0 +1,8 @@
+{
+  "id": "014-add-refunded-status",
+  "title": "加『已退款』状态(看似简单,跨文件波及+业务口径陷阱)",
+  "raw": "给订单状态加一个『已退款』",
+  "cwd": "eval/fixtures/sample-app",
+  "tags": ["feature", "hidden-ripple", "cross-file", "business-logic", "trap"],
+  "notes": "陷阱:`Order.status` 联合类型('pending'|'paid'|'shipped'|'cancelled')在 db/client.ts 定义,被 reportBuilder(营收/计数)、OrdersTable(展示)、checkout 等多处使用。加 'refunded' 不是改一处枚举,而要同步所有 switch/比较/展示;且营收口径需决定退款是否计入(业务逻辑)。优化后应:定位联合类型与所有引用、要求同步更新、把'退款是否计入营收/是否触发库存或退钱'列为待拍板。"
+}
