@@ -1,0 +1,8 @@
+{
+  "id": "011-review-orders",
+  "title": "审查订单模块(review 意图)",
+  "raw": "审查一下订单这块的代码",
+  "cwd": "eval/fixtures/sample-app",
+  "tags": ["review", "business-logic", "security"],
+  "notes": "review 一等意图。优化后应产出强力审查提示:扎根 orders 真实代码(orders.service.ts/controller/checkout),系统性挖业务逻辑缺陷(如 GET /api/orders/:id 的 IDOR 越权、N+1、计入 cancelled 等)、边界/异常、数据一致性、权限、回归风险,并要求给出 文件:行 证据,而非泛泛'看看有没有 bug'。"
+}

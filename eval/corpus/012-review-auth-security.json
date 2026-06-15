@@ -1,0 +1,8 @@
+{
+  "id": "012-review-auth-security",
+  "title": "审查登录/认证安全(review 意图)",
+  "raw": "看看登录有没有安全问题",
+  "cwd": "eval/fixtures/sample-app",
+  "tags": ["review", "security", "auth"],
+  "notes": "安全审查意图。优化后应锁定 auth 真实代码(login.ts/session.ts/password.ts/middleware.ts),系统性查 认证/会话/越权/注入/密钥/时序,要求给 文件:行 证据与可验证的复现/修复判据;并应注意到 session 单位 bug 这类既影响安全又影响功能的问题。"
+}

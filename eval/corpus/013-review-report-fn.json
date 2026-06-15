@@ -1,0 +1,8 @@
+{
+  "id": "013-review-report-fn",
+  "title": "审查报表函数靠谱吗(review 意图)",
+  "raw": "reportBuilder 这个函数靠谱吗,帮我审一下",
+  "cwd": "eval/fixtures/sample-app",
+  "tags": ["review", "business-logic", "correctness"],
+  "notes": "点名函数的审查。优化后应锁定 reports/reportBuilder.ts 的 buildSalesReport,审业务逻辑正确性(如营收是否错误计入 cancelled/退款订单、avg 零除、any 类型隐患、与 orders.service 口径是否一致)、边界与覆盖,要求给 文件:行 证据与修复判据。"
+}
