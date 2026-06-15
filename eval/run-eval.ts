@@ -284,7 +284,14 @@ async function main(): Promise<void> {
     const result: Result = { item, ok: true, parsed, before: t.before, after: t.after, completeness: comp, raw: out };
 
     if (args.judge && parsed.optimized) {
-      const jr = await runClaude(buildJudgePrompt(judgeTpl, rubric, item.raw, parsed.optimized), args.model, cwd);
+      // 把优化器的完整产出(优化后提示 + 需用户拍板项 + 假设)都给裁判看——
+      // 否则裁判看不到 <DECISIONS> 里成形的 A/B 决策,会低估 ambiguity_flagging。
+      const fullOutput = [
+        parsed.optimized,
+        parsed.decisions ? `\n\n## 需用户拍板项(DECISIONS)\n${parsed.decisions}` : "",
+        parsed.assumptions ? `\n\n## 假设 / 代码库探查发现(ASSUMPTIONS)\n${parsed.assumptions}` : "",
+      ].join("");
+      const jr = await runClaude(buildJudgePrompt(judgeTpl, rubric, item.raw, fullOutput), args.model, cwd);
       if (!jr.ok) {
         result.judgeError = jr.err.slice(0, 200);
       } else {

@@ -1,121 +1,102 @@
-# 评测报告 20260615-085724
+# 评测报告 20260615-091621
 
 - 模型: `默认`  · 条目: 3  · 成功解析: 3  · 裁判: 开(3)
-- **自评清晰度: 原始 5.0/40 → 优化后 38.0/40  (+33.0)**
-- **裁判清晰度(权威): 原始 5.0/40 → 优化后 39.0/40  (+34.0)**
-- 自评 vs 裁判(优化后)差: -1.0（正=自评偏乐观）
-- 扎根真实性: 引用 41 处,核验真实 41 处 (100%);编造 0 处
+- **自评清晰度: 原始 2.7/40 → 优化后 37.7/40  (+35.0)**
+- **裁判清晰度(权威): 原始 2.7/40 → 优化后 38.3/40  (+35.7)**
+- 自评 vs 裁判(优化后)差: -0.7（正=自评偏乐观）
+- 扎根真实性: 引用 49 处,核验真实 49 处 (100%);编造 0 处
 - 输出完整度(四个内容标签齐全率): 100%
 
 ## 逐维度平均(before → after)
 
 | 维度 | 自评 b→a | 裁判 b→a |
 |---|---|---|
-| 意图识别 | 2.3→5.0 | 2.3→**5.0** |
-| 目标明确 | 1.3→5.0 | 1.3→**5.0** |
-| 关键上下文与真实文件 | 0.3→5.0 | 0.3→**5.0** |
-| 范围界定 | 0.7→5.0 | 0.3→**5.0** |
-| 约束 | 0.0→4.3 | 0.0→**5.0** |
-| 验收标准 | 0.0→4.0 | 0.0→**5.0** |
-| 歧义标注 | 0.0→5.0 | 0.0→**4.0** |
-| 业务缺陷覆盖 | 0.3→4.7 | 0.7→**5.0** |
+| 意图识别 | 1.7→5.0 | 1.7→**5.0** |
+| 目标明确 | 1.0→5.0 | 1.0→**5.0** |
+| 关键上下文与真实文件 | 0.0→5.0 | 0.0→**5.0** |
+| 范围界定 | 0.0→5.0 | 0.0→**5.0** |
+| 约束 | 0.0→4.3 | 0.0→**4.7** |
+| 验收标准 | 0.0→4.0 | 0.0→**4.3** |
+| 歧义标注 | 0.0→5.0 | 0.0→**4.7** |
+| 业务缺陷覆盖 | 0.0→4.3 | 0.0→**4.7** |
 
 ## 逐条结果
 
 | id | 自评 after | 裁判 after | 扎根(真/引) | 完整度 | 状态 |
 |---|---|---|---|---|---|
-| 014-add-refunded-status | 38 | 39 | 14/14 | 100% | ✓ |
-| 015-rate-limit-login-en | 38 | 39 | 14/14 | 100% | ✓ |
-| 016-review-password-ok | 38 | 39 | 13/13 | 100% | ✓ |
+| 003-add-export | 37 | 36 | 18/18 | 100% | ✓ |
+| 007-dark-mode | 38 | 39 | 16/16 | 100% | ✓ |
+| 014-add-refunded-status | 38 | 40 | 15/15 | 100% | ✓ |
 
 ## 逐条优化样本(节选)
+
+### 003-add-export — 原始:「加个导出功能」
+**优化后提示:**
+
+```
+# 目标
+为订单仪表盘增加「导出」功能:让登录用户能把当前订单列表导出为文件并下载。落点是 `src/web/pages/Dashboard.tsx` / `src/web/components/OrdersTable.tsx`(README 第 35 行明确:「导出功能缺失 → OrdersTable.tsx 只展示,没有导出」)。
+
+> ⚠️ 开工前先与用户确认 `<DECISIONS>` 里的 2 个关键取舍(导出格式、客户端导出 vs 新增服务端接口)。本提示默认按**「客户端生成 CSV 并下载」**编写;若用户改选其它方案,按下文分支调整。
+
+# 背景(本仓真实结构,先读再动手)
+- 数据流:`Dashboard.tsx` 用 `fetch("/api/orders", { headers: { authorization: \`Bearer ${token}\` } })` 拉数据 → `setRows(d.orders ?? [])` → 渲染 `<OrdersTable rows={rows} />`。
+- `OrdersTable.tsx` 的 `OrderRow` 接口字段:`id / status / total(number) / itemCount / createdAt(number, epoch 毫秒)`。表格当前只显示 订单号/状态/金额/件数,**未显示** `createdAt`,但 rows 里有该字段(API 返回 `OrderWithItems`,见 `orders.service.ts`,含 `createdAt`)。
+- 后端:`src/server/orders/orders.controller.ts` 中 `GET /api/orders`(挂 `requireAuth`)返回 `{ orders }`,数据按用户隔离(`orders.service.ts` 的 `listOrdersWithItems(req.userId!)` → `db.orders.listByUser(userId)`)。鉴权见 `src/server/auth/middleware.ts`。
+- 技术栈:Express 4 + React 18 + TypeScript,ESM(`package.json` `"type":"module"`)。**导入一律带显式扩展名**(`.ts`/`.tsx`),如 `import { theme } from "../theme/theme.ts"` —— 新文件务必沿用此约定。
+- 依赖:`dependencies` 只有 express/react/react-dom;**没有任何 CSV/Excel 库**,`devDependencies` 也没有 eslint。
+
+# 范围
+
+```
+**⚠️ 待拍板:** ` 里的 2 个关键取舍(导出格式、客户端导出 vs 新增服务端接口)。本提示默认按**「客户端生成 CSV 并下载」**编写;若用户改选其它方案,按下文分支调整。  # 背景(本仓真实结构,先读再动手) - 数据流:`Dashboard.tsx` 用 `fetch("/api/orders", { headers: { authorization: \`Bearer ${token}\` } })` 拉数据 → `setRows(d.orders ?? [])` → 渲染 `<OrdersTable rows={rows} />`。 - `OrdersTable.tsx` 的 `OrderRow` 接口字段:`id / status / total(number) / itemCount / createdAt(number, epoch 毫秒)`。表格当前只显示
+**🧑‍⚖️ 裁判:** - **Grounding is essentially flawless.** I checked every referenced file/symbol against the repo and all are real and accurately described: `Dashboard.tsx`'s `fetch("/api/orders", Bearer…)` → `setRows(d.orders ?? [])` → `<OrdersTable rows={rows}/>` (exact); `OrderRow`'s 5 fields `id/status/total/itemCount/createdAt` (exact, and the table really shows only 4 columns, omitting `createdAt`); `orders.controller.ts` `GET /api/orders` + `requireAuth` → `{ orders }`; `orders.service.ts` `
+
+### 007-dark-mode — 原始:「支持一下暗黑模式」
+**优化后提示:**
+
+```
+# 任务:为 Web 前端增加暗黑模式(运行时可切换)
+
+## 背景(已探查的真实代码)
+本仓是 `acme-orders`(React 18 + TypeScript,ESM,inline 样式)。前端目前只有一套**亮色**主题,所有组件**直接 import 静态单例 `theme`** 并在 inline style 里引用 `theme.colors.*`,**没有任何运行时切换机制**。涉及的真实文件只有 3 个:
+
+- `src/web/theme/theme.ts` —— 导出 `theme`(`as const`)与 `type Theme = typeof theme`。`colors` 含 7 个键:`bg`(#ffffff)、`surface`(#f7f8fa)、`text`(#1a1a1a)、`textMuted`(#6b7280)、`primary`(#2563eb)、`border`(#e5e7eb)、`danger`(#dc2626);另有 `radius`、`space(n)`。文件头注释已写明"只有亮色,无 dark、无切换机制"。
+- `src/web/pages/Dashboard.tsx` —— 顶层页面组件 `Dashboard({ token })`,在外层 `<div>` 用 `theme.colors.bg / text / textMuted`(见 line 20、22)。
+- `src/web/components/OrdersTable.tsx` —— 表格,用 `theme.colors.text / border`(见 line 17、19、28)。
+
+> ⚠️ 注意:仓里**没有发现 Web 入口/根渲染**(无 `ReactDOM.render`、无 `App`、server 只提供 API),`Dashboard` 实际就是最高层组件。Provider/初始挂载点请以此为准(见「待确认」)。
+
+## 目标
+让用户能在**亮色 / 暗色**之间切换,所有现有页面/组件随之变色且保持可读对比度;**保留现有亮色取值不变**,把它作为 light 主题。
+
+## 范围
+**要改:**
+- `src/web/theme/theme.ts`:新增一套 dark `colors`(键与 light **完全一致**),并提供一个可在运行时选择当前主题的机制(见「待确认 #2」决定具体形态)。保持 `Theme` 类型对 light/dark 同时成立。
+- `src/web/pages/Dashboard.tsx`、`src/web/components/OrdersTable.tsx`:从"直接引用静态 `theme`"改为"读取当前生效主题"。
+- 视「待确认」结论,可能新增:一个主题 Context
+```
+**⚠️ 待拍板:** - ⚠️ **切换方式 & 持久化**:A) 手动开关按钮,默认亮色,选择存入 `localStorage` 跨刷新记住【推荐】;B) 跟随系统 `prefers-color-scheme`,不放按钮;C) 两者都要(跟随系统 + 手动覆盖 + 记住)。**推荐 A** —— 最小可用、可见可控,且仓内无 SSR/系统集成代码,A 改动面最小、最稳。 - ⚠️ **架构改动深度**(组件现直接 import 静态单例,无法运行时切换):A) 引入轻量 React Context + `useTheme()` hook + Provider,组件改用 hook 读当前主题【推荐】;B) 不引 context,在最高层组件用 `useState` 透传 prop(改动更小但需逐层传递)。**推荐 A** —— 更符合 React 习惯、易扩展;但因仓内**无根渲染/`A
+**🧑‍⚖️ 裁判:** - 接地核验全部通过,无一编造。`theme.ts` 导出 `theme as const` + `type Theme = typeof theme`,`colors` 恰好 7 键且取值与提示逐一吻合(bg #ffffff / surface #f7f8fa / text #1a1a1a / textMuted #6b7280 / primary #2563eb / border #e5e7eb / danger #dc2626),`radius`/`space(n)` 也在。`grep` 证实消费点正是 Dashboard.tsx:20,22 与 OrdersTable.tsx:17,19,28,行号精准。 - 基础设施类断言同样属实:无 `ReactDOM`/`createRoot`/`App`(server 仅 API,确无 Web 根渲染);无 `node_modules`;`build` = `tsc -p tsconfig.json` 且 `tsconfig` 为 NodeNext+strict+noEmit;`eslint` 只出现在 `l
 
 ### 014-add-refunded-status — 原始:「给订单状态加一个『已退款』」
 **优化后提示:**
 
 ```
-## 目标
-在订单状态枚举中新增一个「已退款 / refunded」状态,并保证它在**类型、列表展示、销售报表/营收统计**三处被一致、正确地处理——不只是"能编译",而是业务语义正确。
+目标
+为订单增加一个「已退款」状态,让系统能够表示并正确处理已退款的订单。注意:这是一次**以"让状态可被表示"为核心的最小改动**,而非新建一套退款业务流程(见下方〈待确认〉决策 A)。
 
-## 背景(已探明的真实代码)
-- **状态枚举的唯一真源**:`src/server/db/client.ts:15`
-  ```ts
-  status: "pending" | "paid" | "shipped" | "cancelled";
-  ```
-  这是 `Order` 接口上的字面量联合类型,全库的"订单状态"都以此为准。
-- **列表展示**:`src/web/components/OrdersTable.tsx`
-  - `OrderRow.status` 被声明为 `string`(第 6 行),第 30 行直接渲染 `{r.status}`(裸字符串,**当前所有状态都显示英文码,无中文映射**)。
-- **报表 / 营收消费方**:
-  - `src/server/reports/reportBuilder.ts`:`r.byStatus[status]` 是**动态聚合**(第 19–22 行),新增状态会被自动计数;但 `onlyPaid` 过滤只认 `"paid"`(第 12–13 行),且 `r.total`/`r.avg` 默认把**所有**订单的 `total` 计入营收。
-  - `src/web/pages/Dashboard.tsx`:`totalRevenue = rows.reduce((s, r) => s + r.total, 0)`——也会把退款订单金额算进总额。
-- **重要事实**:全库**没有任何修改订单状态的写接口**(`db.orders` 只有 `listByUser`/`findById`;`checkout.ts` 直接 `throw "payment not implemented"`)。因此本需求的最小核心 = 给枚举**加上 `refunded` 取值**;是否联动营收语义见 `<DECISIONS>`。
-- 全库**没有对 status 做 switch/穷尽匹配**,故加枚举值不会触发类型穷尽错误。
+背景(本仓真实结构)
+- 订单状态的**唯一真值来源**是字符串联合类型,定义在 `src/server/db/client.ts:15`:
+  `status: "pending" | "paid" | "shipped" | "cancelled";`
+  全仓没有 enum、没有共享的状态常量数组——所有状态都来自这一处联合类型。
+- 状态向下游流动的三个真实落点:
+  1. `src/server/reports/reportBuilder.ts` —— `buildSalesReport()` 用 `r.byStatus[d[i].status]` 动态按状态计数;并把 `d[i].total` 累加进 `r.total`(营收)与 `r.cnt`。第 12–13 行有 `onlyPaid` 过滤(仅当 `status != "paid"` 时跳过)。**这意味着:已退款订单在默认(非 onlyPaid)调用下会被算进营收 `r.total` 和单数 `r.cnt`** —— 这是本任务最关键的业务逻辑陷阱(退款不应计为销售额)。
+  2. `src/web/components/OrdersTable.tsx` —— `OrderRow.status` 类型是宽松的 `string`(第 4–10 行),第 30 行直接渲染原始值 `{r.status}`。**当前没有任何"状态→中文label"映射,现有状态就是以原始英文(pending/paid/…)直接展示的**。因此让 UI 显示『已退款』四个中文字,是一个当前不存在的新机制(见决策 C)。
+  3. `src/server/orders/orders.controller.ts` 只有两个 **GET** 接口(`/api/orders`、`/api/orders/:id`);`db.orders` 只暴露 `listByUser`/`findById`,**没有任何写入/更新订单的能力**,`orders` 数组也从未被写入。另外 `src/server/orders/checkout.ts` 的支付尚未实现(第 18 行 `throw new Error("payment not implemented")`)。**也就是说:当前没有任何"把订单置为已退款"的动作路径**。若需要真正的退款触发流程,属于决策 A 的"全流程"范畴,远超本最小改动。
 
-## 范围
-**要改:**
-1. `src/server/db/client.ts:15` —— 在 `Order.status` 联合类型中加入 `"refunded"`。
-2. 视 `<DECISIONS>` 的拍板结果,可能联动:
-   - `OrdersTable.tsx` 的状态展示(若决定加中文标签映射);
-   - `reportBuilder.ts` / `Dashboard.tsx` 的营收口径(若决定退款不计入营收)。
-
-**绝不改(护栏,硬约束):**
-- 不动 `sr
+范围(改哪 · 不改哪)
+- **必改**:`src/server/db/client.ts:15` 的 `Order.status` 联合类型,
 ```
-**⚠️ 待拍板:** `。 - 全库**没有对 status 做 switch/穷尽匹配**,故加枚举值不会触发类型穷尽错误。  ## 范围 **要改:** 1. `src/server/db/client.ts:15` —— 在 `Order.status` 联合类型中加入 `"refunded"`。 2. 视 `<DECISIONS>` 的拍板结果,可能联动:    - `OrdersTable.tsx` 的状态展示(若决定加中文标签映射);    - `reportBuilder.ts` / `Dashboard.tsx` 的营收口径(若决定退款不计入营收)。  **绝不改(护栏,硬约束):** - 不动 `src/server/auth/**`(登录/会话/中间件)、`checkout.ts` 的支付逻辑、`db/client.ts` 的存储结构(除上述类型一行外)。 - 不顺手
-**🧑‍⚖️ 裁判:** - **接地极扎实,零编造**:逐条核验了 14 个文件/符号引用,全部真实且行号精确(`client.ts:15`、`OrdersTable.tsx` 第 6/30 行、`reportBuilder.ts` 第 12–13/19–22 行、`Dashboard.tsx:17` 全部对得上)。`context_files` 给满分当之无愧。 - **细节级事实也准**:空跑 vitest「假性通过」、`eslint` 不在 devDependencies(我确认 devDeps 只有 @types/express、@types/react、tsx、typescript、vitest)、甚至连 lockfile 都不存在——这些容易被裁判忽略的坑都被准确标注,`acceptance` 维度因此可信度极高。 - **业务缺陷覆盖到位**:正确指出真正的业务风险不在「枚举能否编译」,而在营收口径——退款金额会被 `Dashboard.totalRevenue` 与 `reportBuilder.r.total/avg` 错误计入,且 `byStatus` 动态聚合
-
-### 015-rate-limit-login-en — 原始:「add rate limiting to the login endpoint to prevent brute-force attacks」
-**优化后提示:**
-
-```
-# 目标
-为登录接口加入限流(rate limiting),以遏制针对口令的暴力破解。**不得改变登录成功/失败的现有行为,也不得削弱现有鉴权**。
-
-# 上下文(本仓真实代码)
-- 登录路由是**内联**写在 `src/server/index.ts:11-19`:`app.post("/api/login", (req, res) => {...})`,内部调用 `src/server/auth/login.ts` 的 `login(email, password)`。技术栈:Express v4(`express@^4.19.2`)、TypeScript ESM(`package.json` 含 `"type":"module"`,import 使用显式 `.ts` 后缀)。
-- **可照抄风格的既有中间件**:`src/server/auth/middleware.ts` 的 `requireAuth(req, res, next): void`,失败时 `res.status(401).json({ error })`。请让新限流器与它**同形**(签名、返回 `void`、JSON 错误体)。
-- **可照抄的内存状态范式**:`src/server/auth/session.ts` 用模块级 `Map` + `node:crypto`;`src/server/db/client.ts` 同为内存实现。本仓刻意只保留 express + react,无额外运行时依赖。
-- 现状:**全仓无任何限流代码**;**无测试文件**,但 `vitest` 在 devDependencies(`npm test` → `vitest run` 可用)。
-
-# 范围(改哪 · 不改哪)
-**改:**
-- 新增中间件模块 `src/server/auth/rateLimit.ts`:实现一个内存版滑动/固定窗口限流器,导出一个**与 `requireAuth` 同形**的 Express 中间件(如 `loginRateLimit`)。
-- 仅在 `src/server/index.ts` 的 `/api/login` 路由上挂载它:`app.post("/api/login", loginRateLimit, (req, res) => {...})`。
-
-**绝不改:**
-- `src/server/auth/login.ts`、`session.ts`、`password.ts` 的核心逻辑;保持现有 401 响应与错误文案 `"邮箱或口令不正确"` 原样不动。
-- 任何其他路由(`/api/orders` 等)、`ordersRouter`、以及登录路由之外的全局中间件顺序。
-- **未经批准不得新增 npm 依赖**(见 `<DECISIONS>`)
-```
-**⚠️ 待拍板:** `):默认手写限流器,与本仓内存风格一致。  # 约束 - 遵循本仓惯例:TS ESM、`.ts` import 后缀、**中文注释 + 中文面向用户的 `error` 文案**、`void` 返回的中间件、模块级 `Map` 存储(照 `session.ts`)。 - **限流键**:建议用 客户端 IP(`req.ip`)+ 提交的 `email` 组合键——避免单 IP 锁死他人、也避免换源暴破单账号;**只统计失败尝试**,**登录成功即清零该键计数**。最终策略以 `<DECISIONS>` 为准。 - **超限响应**:返回 `429`,JSON `{ error: "..." }`(中文,风格与现有一致),并设置 `Retry-After` 头;**不得泄露邮箱是否存在**。 - **边界/异常**:`req.body` 可能为 `undefined`
-**🧑‍⚖️ 裁判:** - **context_files 满分,实地核验全部命中**:`index.ts:11-19` 行号、`req.body ?? {}`、`requireAuth(req,res,next): void` 签名、`res.status(401).json`、`session.ts` 的模块级 `Map`+`node:crypto`、`login.ts` 的 `"邮箱或口令不正确"`(17/20 行)、`ordersRouter`、`express@^4.19.2`、`vitest` 在 devDeps、`eslint` 仅在 scripts 未在依赖——逐一查证为真,无一编造。这是该提示最强项。 - **scope/constraints/acceptance 都做到可执行、可验证**:明确「只改 `index.ts`+新增 `rateLimit.ts`,绝不动 `login/session/password`」;验收给了 `npm install`→`npm run build`(零类型错误)→`npm test` 的真实命令链,并要求贴真实输出;还正确地
-
-### 016-review-password-ok — 原始:「password.ts 这样存密码安全吗,帮我看看」
-**优化后提示:**
-
-```
-# 任务:安全审查 `src/server/auth/password.ts` 的口令哈希/存储实现
-
-这是一次**只读安全审查**(不是改动任务)。在我明确要求修复前,**不要改动任何文件**,只系统性地找出问题并给出带 `文件:行` 证据的报告。
-
-## 目标
-判断 `src/server/auth/password.ts` 中"如何哈希与存储口令、如何校验口令"是否安全、可靠,系统性挖出业务逻辑/安全缺陷与覆盖盲区,按严重程度排序输出。
-
-## 审查范围
-**主审(核心):** `src/server/auth/password.ts`(全文 25 行)
-- `hashPassword(plain)`(第 10–15 行):空口令抛错;`randomBytes(16)` 生成 salt;`scryptSync(plain, salt, 64)`;返回 `${salt}:${hash}`(hex)。
-- `verifyPassword(plain, stored)`(第 18–25 行):按 `:` 拆分;salt/hash 缺失返回 false;`scryptSync` 重算;长度不等返回 false;`timingSafeEqual` 常数时间比较。
-
-**关联上下文(为判断"存储链路"是否安全而看,默认不改):**
-- `src/server/auth/login.ts:5,19` —— 唯一调用方,`verifyPassword(password, user.passwordHash)`;留意用户不存在时**未调用** `verifyPassword` 直接返回(第 15–17 行),可能导致**登录时序/用户枚举**问题,顺带核查并标注。
-- `src/server/db/client.ts` —— `user.passwordHash` 的来源/存储形态(确认存的是哈希而非明文)。
-- `hashPassword` 当前**无任何调用方**(全仓 grep 仅定义无引用),说明"写库时如何落盘哈希"这条链路要么缺失要么在别处,请说明实际情况,别假设。
-
-**绝不扩大范围:** 不审 `src/web/**` 前端、`orders/**`、`reports/**` 等与口令无关的模块。
-
-## 按维度系统排查(逐条核对,给结论)
-1. **算法与参数强度**:scrypt 用的是 `scryptSync` 的**默认 cost 参数**(N=16384, r=8, p=1, maxmem 默认),未显式指定 —— 评估对当前威胁模型是否足够、是否应显式锁定/提高;对比代码注释提到的 argon2/bcrypt。
-2. **同步阻塞 / DoS**:`scryptSync` 是**同步**调用,运行在 Express(`package.json`
-```
-**⚠️ 待拍板:** - ⚠️ **是否要顺带修复**:当前默认"只审查、不改"。若你希望审完直接给修复补丁(如显式锁定 scrypt 参数、改异步、加长度上限、迁移 argon2),请告知,我再补一版"审查+修复"提示。 - ⚠️ **审查边界**:默认聚焦 `password.ts`,仅把 `login.ts`/`db/client.ts` 作为关联链路顺带核查(尤其 login 的用户枚举时序)。若你只想严格限定在 `password.ts` 单文件、不碰登录流程,请说明。 - ⚠️ **威胁模型/合规基线**:scrypt 默认参数"够不够"取决于你的安全等级要求(普通业务 vs. 高敏感/合规场景)。默认按"通用 Web 业务"评估;若需对齐 OWASP/某合规标准,请指明。
-**🧑‍⚖️ 裁判:** - 全部引用实地核验通过,零编造。`context_files` 罕见地达到"行号级精确":`password.ts` 10–15 / 18–25、`login.ts:5,19` 与 15–17 早返回、`db/client.ts:8` 的 `passwordHash` 全部与代码逐字吻合,故判 5。 - after 最大亮点是把 before 的字面问题("安全吗")升级为可判定目标:分级发现清单 + `文件:行` 证据 + 覆盖声明,且 acceptance 要求"贴出真实运行输出的 PoC",并准确预判 `npm test/build/lint` 因 `node_modules` 未装而不能作为门槛——与仓库实情一致,务实不空泛。 - 缺陷覆盖优秀:7 维(算法参数/同步 DoS/错误处理/时序侧信道/salt/解析健壮性/缺失项)+ 主动牵出 `login.ts` 用户枚举,超出"口令哈希"本身,体现对存储链路的系统性排查。并正确指出 `hashPassword` 无调用方(grep 印证),要求"说明实情勿假设"。 - scope 界定干净:明确主
+**⚠️ 待拍板:** - ⚠️ **A. 改动范围**:A) 仅"表示"——新增状态值 + 修正报表统计(**推荐默认**,贴合"加一个状态"的字面诉求,低风险);B) "全流程"——再加把订单置为 refunded 的动作/接口,乃至对接支付退款(碰钱、高风险,需要单独排期与护栏)。理由:原话是"加一个状态",默认按最小表示来,避免擅自扩到支付。 - ⚠️ **B. 退款对销售报表营收的口径**:A) 把 refunded **排除**出营收 `r.total`/`r.cnt`(**推荐默认**,退款不应计为销售额,业务上最稳妥);B) 营收里**扣减**退款金额(净额口径);C) 维持现状不动(refunded 照样计入营收——通常是错的)。理由:退款计入营收几乎肯定是缺陷,但"排除"还是"扣减净额"取决于报表定义。 - ⚠️ **C. 界面如何显示新状态**:A) 加一个"状态→中
+**🧑‍⚖️ 裁判:** - 接地核验全部通过:client.ts:15、checkout.ts:18、reportBuilder.ts 第12–13行 onlyPaid、OrdersTable.tsx 第30行渲染——行号级别精准,无一编造。context_files 判满分有据。 - 业务缺陷覆盖是最大亮点:准确锁定"refunded 在默认(非 onlyPaid)路径下会被算进 r.total/r.cnt"这一真实营收陷阱,并延伸到 paid+refunded 并存、净额 vs 排除的对抗性断言,且要求构造真实订单做端到端核对,而非仅"能编译"。 - acceptance 务实且扎根真实仓库状态:正确指出 node_modules 未装、无测试文件致裸 npm test 失败、eslint 未声明致 lint 跑不起来,因此以 `npm run build`(tsc)为唯一确凿关卡,并给出 vitest 单文件验证路径。这是少见地把"验收命令"与"仓库现实"对齐的写法。 - DECISIONS 三项(A 范围/B 营收口径/C 中文label)恰好覆盖真正改变实现的决策点,每项
