@@ -6,6 +6,8 @@
 
 **Measured** (16-case corpus, independent LLM-as-judge): clarity **3.6 → 39.2/40**, grounding **267/267 references real, 0 fabricated**; validated on a real 141-file repo (express v5) with zero hallucination. *(This project was built and iterated autonomously by Claude Code over one night — see `BACKLOG.md` for the full log.)*
 
+**Honest scope — what it does _not_ do.** Across 6 controlled + real-repo experiments (Vendure, 130 MB, independent judge), the optimizer did **not** measurably improve a *capable* agent's **outcomes** — bug-recall, large-repo coverage, root-cause diagnosis, and dangerous-op safety all **saturated**, because Claude Code already explores, grounds, and self-corrects when it executes. The optimizer's real value is the **pre-flight artifact you review _before_ execution**: a grounded, scoped, decision-flagged plan that catches misread intent, surfaces the choices only you can make (format? scope? sync/async?), and flags constraints you didn't mention (PII, cross-tenant authz, supply-chain, money-units). It pays off most on **large repos, high-stakes/irreversible changes, ambiguous requests, weaker/non-agentic executors, and when you'd rather not hand-write a careful prompt** — and is largely redundant for a capable agent on a small, clear task. Full honest write-up: [`eval/recall/verdict.md`](eval/recall/verdict.md) + [`eval/value/verdict.md`](eval/value/verdict.md); real before→after: [`docs/DEMO-pre-flight.md`](docs/DEMO-pre-flight.md).
+
 ```bash
 # install (copies the /优化 and /optimize commands into ~/.claude/, usable in any project)
 npm run install:cmd
@@ -34,6 +36,8 @@ See real before→after examples in [`docs/EXAMPLES.md`](docs/EXAMPLES.md). Full
 - **代码库感知**:优化前先探查你当前项目的真实代码——相关文件、目录结构、真实的函数/类型/路径——把这些注入提示,让它扎根在真实代码上,而非泛泛而谈。
 - **流程**:优化 → 预览(清晰度评分 + 改了什么 + ⚠️ 需你拍板项)→ 你确认/改/重来 → 执行。
 - **零额外成本**:优化由 Claude Code 自己的 AI 完成,走你的 Claude Code 套餐,不需要任何 API key。
+
+> **诚实边界——它*不*做什么。** 经 6 场受控 + 真实大仓实验(Vendure,130MB,独立裁判):对 **capable 执行者(Claude Code 本体)**,本工具**并不**可测地提升**结果**——bug 召回、大库覆盖、误诊纠正、危险操作安全**全部饱和**,因为 Claude Code 自己执行时本就会探查、扎根、自纠。它的真实价值是**执行前那份给你过目的预检稿**:扎根真实代码、划好范围、把该你拍板的列成选项(格式?范围?同步/异步?),并补上你没提的约束(PII、跨租户越权、供应链、金额单位)。**在大库、高风险/不可逆改动、含糊需求、更弱/非 agentic 执行者、或你懒得手写好提示时最值**;对"capable Claude + 清晰小任务"则≈冗余。完整诚实结论:`eval/recall/verdict.md` + `eval/value/verdict.md`;真实 before→after:`docs/DEMO-pre-flight.md`。
 
 ## 安装
 
