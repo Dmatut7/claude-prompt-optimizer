@@ -120,3 +120,16 @@
 - 跨语言/规模均成立:express(JS,141)→ Django(Python,2922),**零幻觉、范围精准**。
 
 **工具教训(重要)**:`check-grounding` 第一版在真实输出上**误报**——把行号(`L278/108`)、散文枚举(`sqlite3/postgresql/mysql`)、裸文件名(`backends.py`)当成"未找到",假性命中率仅 13%。强化后(过滤行号/散文 + 裸名/后缀/去首段嵌套解析)复核为 100%。**坏的度量工具会把好引擎误读成"幻觉"**——确定性工具本身也必须在真实数据上验证。
+
+---
+
+## 2026-06-15 · 真实大库验证 #3 + 对抗式(Go,cli/cli,879 文件,round 21)
+
+第三语言(Go),专门设计来**破它**:
+- **假前提**「优化数据库查询性能」——gh CLI **无任何数据库**。引擎**没有幻觉出 DB 层**,而是:核验"0 处 SQL/ORM"、把"查询"正确重解为 GitHub **GraphQL/REST API 查询**、把"领域不匹配"作为**待用户拍板**项("若你其实在另一个有 DB 的项目,先停下确认")、扎根到真实文件(`api/query_builder.go`、`api/queries_*.go`、`pkg/search/query.go`、`pkg/cmd/status/status.go` 等,均经 fs 核验存在)。**这是最强的幻觉探针,完美通过。**
+- **跨切面审查**「gh 认证/令牌存储安全」——精准定位整条令牌链并带 `文件:行`:`internal/config/config.go`(`AuthConfig.Login` 的 secureStorage→明文回退、keyring 超时→静默明文、`keyringServiceName` 碰撞)、`internal/keyring/keyring.go`、`pkg/cmd/auth/login/login.go`(`--with-token` stdin)、`oauth_scopes.go`(scope 绕过)、`gitcredential/helper.go`(令牌打到 stdout)——全是真实敏感面。
+- 确定性扎根:假前提 12/12 真实(1 个"未找到"是 glob `*_test.go`)、审查 10/10 仓内文件真实(2 个"未找到"是**运行时**路径 `~/.config/gh/hosts.yml`,非仓内文件,描述正确)。
+
+### 三语言验证总结(express JS 141 / Django Py 2922 / cli-cli Go 879)
+6 个请求(模糊/性能/审查/**假前提**)**全部零幻觉、范围精准、扎根到真实 文件:行**,并能正确"确认不存在 / 重解领域 / 交人拍板"。**核心护城河(代码库感知 + 零编造)在跨语言、大规模、对抗性条件下均成立。** 真实世界验证至此**结论性通过**。
+- 校验器小遗留(低价值想法池):可把"运行时/家目录路径(`~/...`)"与"glob(`*_test.go`)"从 missing 里单独归类,避免被误读为编造。
