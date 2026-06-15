@@ -145,3 +145,18 @@
 - **小补(已加)**:歧义步加"按 {范围/数据模型/鉴权/非功能/边界/集成·新依赖} 扫一遍再决定问什么",防遗漏整类盲点(借鉴 Spec-Kit `/clarify` 的 taxonomy,但仍只问需用户拍板的)。
 - **跳过(诚实)**:EARS 验收语法(我们"可跑命令"更强)、Spec-Kit `/clarify` 全流程(已做)、self-consistency/CoVe/multi-candidate(39/40 单遍下回报 <1 分却大幅增延迟,不划算)。
 - 来源:Aikido / BleepingComputer / Snyk / CSA(slopsquatting,USENIX 2025);Kiro / EARS(Wikipedia)/ GitHub Spec-Kit。
+
+---
+
+## 跨语言真实大库验证总表(扎根护城河,确定性核验)
+
+> 在**真实开源仓**(非本项目 fixture)上跑 `/优化`,用 `scripts/check-grounding.ts` 确定性核验引用路径真实存在。零编造是硬指标。
+
+| round | 仓库 | 语言/规模 | 请求类型 | 扎根真实率 | 范围/要点 |
+|---|---|---|---|---|---|
+| r13 | expressjs/express v5 | JS · 141 文件 | 性能 | 100% | 发现路由已外置到 `router` 依赖、确认 `lib/router/` 不存在(零幻觉) |
+| r20 | django/django | Python · 2922 文件 | 模糊+审查 | 100% (13/13, 21/21) | 准确落到 `django/contrib/auth/`、给真实测试入口 |
+| r21 | cli/cli (gh) | Go · 879 文件 | **假前提**+审查 | 100% (12/12, 10/10) | 假前提"优化 DB"→未幻觉 DB、重解为 API;auth 令牌链精准定位 |
+| r26 | BurntSushi/ripgrep | **Rust · 多 crate 工作区** | 审查+性能 | 100% (18/18, 11/11) | 正确定位 `crates/ignore`(WalkBuilder/Gitignore),多 crate 工作区扎根准确 |
+
+**结论**:JS / Python / Go / Rust 四种范式 + 单包/巨型/多-crate 工作区,**全部零编造、范围精准、文件:行 扎根**。核心护城河跨语言、跨规模、跨范式稳健。克隆仓均在 gitignored `.cache`,不提交。
