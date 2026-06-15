@@ -3,6 +3,23 @@
   "version": "0.1.0",
   "private": true,
   "description": "代码库感知的提示词优化器 — a codebase-aware prompt optimizer for Claude Code",
+  "license": "MIT",
+  "author": "Dmatut7",
+  "homepage": "https://github.com/Dmatut7/claude-prompt-optimizer#readme",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Dmatut7/claude-prompt-optimizer.git"
+  },
+  "keywords": [
+    "claude-code",
+    "claude",
+    "prompt-engineering",
+    "prompt-optimizer",
+    "ai-coding",
+    "code-review",
+    "llm",
+    "developer-tools"
+  ],
   "type": "module",
   "engines": {
     "node": ">=22.6.0"

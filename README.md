@@ -1,3 +1,28 @@
+# claude-prompt-optimizer (`/优化`)
+
+> **A codebase-aware prompt optimizer for Claude Code.** Type a vague request in the terminal; it explores your *real* code, then rewrites it into a clear, specific, executable prompt grounded in real files/symbols/line-numbers — with a clarity score, what-changed, and the decisions only you can make — and runs it only after you confirm.
+
+**Why:** people phrase requests vaguely, and AI agents (especially in large codebases) often act before truly understanding — editing the wrong file, missing constraints, breaking things. `/优化` fixes "how the task is stated" *before* any code is touched.
+
+**Measured** (16-case corpus, independent LLM-as-judge): clarity **3.6 → 39.2/40**, grounding **267/267 references real, 0 fabricated**; validated on a real 141-file repo (express v5) with zero hallucination. *(This project was built and iterated autonomously by Claude Code over one night — see `BACKLOG.md` for the full log.)*
+
+```bash
+# install (copies the /优化 and /optimize commands into ~/.claude/, usable in any project)
+npm run install:cmd
+```
+
+Then in any project's Claude Code:
+
+```
+/优化 fix the login bug          # or: /optimize add an export button
+```
+
+→ it explores your codebase → shows the optimized prompt + clarity score + ⚠️ decisions → you pick **✅ run / ✏️ tweak / 🔄 redo** → it executes only on confirm.
+
+See real before→after examples in [`docs/EXAMPLES.md`](docs/EXAMPLES.md). Full details (中文) below.
+
+---
+
 # jd — 代码库感知的提示词优化器
 
 > 在 Claude Code 终端里,把一句**粗糙、模糊**的需求,一键改写成**清晰、具体、可执行、并扎根于你当前项目真实代码**的高质量提示——看一眼满意就执行。

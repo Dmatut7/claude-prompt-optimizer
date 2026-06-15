@@ -4,6 +4,7 @@ dist/
 .claude/
 *.log
 .DS_Store
-# eval raw outputs can be large / contain local paths; keep curated reports only
-eval/reports/*.raw.json
+# eval outputs can be large / contain local absolute paths; the curated public
+# showcase lives in docs/EXAMPLES.md, so don't track raw reports.
+eval/reports/
 eval/.cache/
