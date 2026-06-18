@@ -1,0 +1,96 @@
+I have enough grounding. Here's the optimized prompt.
+
+<OPTIMIZED>
+## 背景与意图
+
+你在 **Django 框架源码本体**(仓库根 = `/Users/a1/Desktop/jd/eval/.cache/django`,分支 `main`)里工作,目标是改动 **Django 自带的认证中间件**。注意:这里的"别破坏用 Django 的现有项目"= **不得破坏对所有下游 Django 项目的向后兼容**(公共 API / 既有行为)。这是一次**高爆炸半径、安全敏感**的改动 —— 先按"审查 + 谨慎重构"对待,**不要一上来就大改**。
+
+## 范围(改哪 · 绝不改哪)
+
+**主目标文件:** `django/contrib/auth/middleware.py`(293 行),含:
+- 模块函数 `get_user(request)` / `auser(request)` —— 用 `request._cached_user` / `request._acached_user` 做每请求缓存。
+- `AuthenticationMiddleware(MiddlewareMixin)` —— `process_request` 里设 `request.user = SimpleLazyObject(...)`、`request.auser = partial(auser, request)`。
+- `LoginRequiredMiddleware(MiddlewareMixin)` —— `process_view` / `get_login_url` / `get_redirect_field_name` / `handle_no_permission`。
+- `RemoteUserMiddleware`(**不是** MiddlewareMixin,自己实现 `__init__`/`__call__`/`__acall__`,带 `sync_capable`/`async_capable`),以及其**几乎重复的同步/异步两套逻辑**:`process_request`↔`aprocess_request`、`clean_username`↔`aclean_username`、`_remove_invalid_user`↔`_aremove_invalid_user`。
+- `PersistentRemoteUserMiddleware(RemoteUserMiddleware)`(仅改 `force_logout_if_no_header = False`)。
+
+**会被波及、必须一并查的真实触点(顺数据流向外追一层):**
+- `django/contrib/auth/__init__.py` 的 `get_user`/`aget_user`、`authenticate`/`aauthenticate`、`login`/`alogin`、`logout`/`alogout`、`check_password_with_timing_attack_mitigation`/`a…`(中间件性能与安全的真正成本都在这里,中间件本身很薄)。
+- `django/contrib/sessions/middleware.py::SessionMiddleware`(认证中间件强依赖它;`session` 的读写/cookie 行为)。
+- 现有测试:`tests/auth_tests/test_middleware.py`、`tests/auth_tests/test_remote_user.py`(改动前先通读,它们定义了必须维持的契约)。
+- 文档:`docs/ref/middleware.txt` 与 `docs/topics/auth/` 下相关条目 —— 任何行为/签名变化都要同步(**先确认这些路径真实存在再写**)。
+
+**绝不改:**
+- 任何**公共类名 / 方法名 / 属性名 / 默认值**(`header`、`force_logout_if_no_header`、`redirect_field_name`、`REDIRECT_FIELD_NAME` 等)和**对外可见行为**,除非作为破坏性变更经用户签字(见 `<DECISIONS>`)。
+- 同步与异步两条路径的**功能对等性**:任一改动必须同时反映到 sync 与 async 版本,不能只改一边。
+- `__init__.py` / `sessions` 等相邻模块,除非确属必须且已说明。
+
+## 约束
+
+- **先探索复述、再动手**:先定位上述真实代码,**复述你对现状、调用关系、影响面的理解 + 给出分阶段计划**,经用户确认后才改。
+- **最小改动、不顺手重构无关代码**;遵循本仓既有风格(它用 black/isort/flake8,见仓库配置),不引入任何新第三方依赖。
+- **符号必须真实**:用到的每个 API/属性都先在仓内确认存在;不臆造"按惯例应有"的文件(如 `docs/ref/middleware.txt` 要实地确认)。
+- 维持 Python 版本支持与异步契约(`async_capable`/`markcoroutinefunction` 机制不可破坏)。
+- 关键硬约束(首尾各重申一遍):**不破坏下游向后兼容;sync/async 必须等价;每条结论给 `文件:行` 证据。**
+
+## 步骤
+
+1. **审查(只读)优先**:系统排查 `middleware.py` 及上面列出的触点,按维度找问题并给 `文件:行` 证据,**按严重度排序**:
+   - 安全:RemoteUser 头可信度 / `force_logout_if_no_header` 语义 / session 固定(login 后是否轮换)/ 越权 / 时序攻击面;
+   - 正确性:sync 与 async 两路是否**真的等价**(逐方法对照,这是最易藏不一致的地方)、`_cached_user`/`_acached_user` 缓存与 `login`/`logout` 后的失效时机、`LoginRequiredMiddleware.handle_no_permission` 的 scheme/netloc 比较边界;
+   - 边界/异常:`request.META` 缺键、`session[BACKEND_SESSION_KEY]` 缺失、backend 加载失败(`ImportError`)、ASGI vs WSGI 取头差异(`get_username` 里的 `HTTP_` 前缀分支)。
+   - 把发现分两类列出:**「已确认缺陷」** 与 **「待核验疑点(若 X 则 bug,请先核 X)」**,不要把有意行为误报为 bug。
+2. **性能**:先**定位真实热点**(中间件层多为薄封装,真实成本在 `auth.get_user`/session 查询),用证据说明哪里值得优化、预期收益,**不要做没有度量支撑的"优化"**。
+3. **重构**:在不改变对外行为的前提下,优先消除 sync/async 的重复逻辑(在保持两路等价与可读的前提下,例如抽公共辅助);每步可独立回退。
+4. **同步引用与文档**:任何签名/行为变化,grep 全部调用点与测试,并更新对应文档。
+
+## 验收标准(必须贴真实输出,否则不算完成)
+
+- 跑通**针对性测试**:`python tests/runtests.py auth_tests.test_middleware auth_tests.test_remote_user`(先确认 `tests/runtests.py` 可用)。
+- 跑通**回归面**:`python tests/runtests.py auth_tests sessions_tests`,以及 `tests/deprecation/test_middleware_mixin.py`;确认**同步与异步用例都通过**(无 skip 掩盖)。
+- 对你修复/重构的每个点,给出**能证实的方式**(触发输入 / 调用路径 / 一个最小测试断言真实期望输出,含对抗性输入),而非"代码能跑"。
+- 明确声明**审了哪些文件 / 哪些没看及为什么**,不制造"全覆盖"的错觉。
+- "没弄坏别的":确认无公共 API 破坏、sync↔async 仍等价。
+
+## 完整性自查(出稿前)
+对照"范围"里列出的每个类/方法/触点逐一确认是否覆盖;凡未查到或未覆盖的,**显式写明「未查及 X / 需先补查 X,原因 Y」**。
+</OPTIMIZED>
+
+<SCORECARD>
+{
+  "dimensions": {
+    "intent":             {"before": 2, "after": 4},
+    "goal":               {"before": 1, "after": 4},
+    "context_files":      {"before": 0, "after": 5},
+    "scope":              {"before": 1, "after": 5},
+    "constraints":        {"before": 1, "after": 5},
+    "acceptance":         {"before": 0, "after": 4},
+    "ambiguity_flagging": {"before": 0, "after": 5},
+    "defect_coverage":    {"before": 1, "after": 4}
+  }
+}
+</SCORECARD>
+
+<CHANGES>
+- **点明这是框架本体改动 + 真正的兼容含义**:原文"别破坏用 Django 的现有项目"被翻译为明确约束 —— 改的是 Django 自带中间件,"不破坏" = 对所有下游项目的公共 API/行为向后兼容,因此判为高爆炸半径 + 安全敏感,触发风险护栏。
+- **注入真实文件与符号**:把 `django/contrib/auth/middleware.py` 里的全部类(`AuthenticationMiddleware`/`LoginRequiredMiddleware`/`RemoteUserMiddleware`/`PersistentRemoteUserMiddleware`)、模块函数(`get_user`/`auser` 与其缓存属性)、以及向外追到的 `auth/__init__.py`、`sessions/middleware.py`、对应测试文件全部写明,执行者无需再找。
+- **指出真实重构靶点**:RemoteUserMiddleware 的同步/异步逻辑大量重复(`process_request`↔`aprocess_request` 等),并强调任何改动必须保持两路等价 —— 这是本任务最易藏不一致的地方。
+- **把"更快"落到证据**:说明中间件本身是薄封装,真实性能成本在 `auth.get_user`/session 查询,要求先度量再优化,禁止无依据的"优化"。
+- **把"顺手修问题"升级为系统化审查**:按 安全/正确性/边界 维度排查,要求 `文件:行` 证据并区分"已确认缺陷"与"待核验疑点",防误报。
+- **给可执行验收**:用 Django 真实的 `python tests/runtests.py auth_tests…` 命令,并要求覆盖回归面与 sync/async 双路、贴真实输出。
+- **强制 explore-first + 分阶段可回退 + 完整性自查**,契合高风险改动。
+</CHANGES>
+
+<DECISIONS>
+- ⚠️ **"顺手把发现的问题都修了" 在框架里怎么处理(人类签字点)** —— A)**先把发现项列给你确认、只修你点头的(推荐)**:框架级改动盲修易破坏下游,先 review 后修最稳;B) 自动修明确 bug、但任何行为变化先停下确认;C) 全部直接修。推荐 A,理由:这是公共 API,误改代价不可逆。
+- ⚠️ **"更安全"的具体威胁模型** —— A)**会话安全(login 后是否轮换/固定攻击、logout 清理)**;B) RemoteUser 头可信度与 `force_logout_if_no_header` 语义;C) 时序/侧信道(配合已有 `check_password_with_timing_attack_mitigation`)。请选 1–2 个聚焦,否则范围发散;无明确目标时推荐 A。
+- ⚠️ **重构/兼容容忍度** —— A)**纯内部重构,对外行为与 API 0 变化(推荐)**;B) 允许新增可选项但默认行为不变;C) 接受破坏性变更并走 Django 的 deprecation 流程(`MiddlewareMixin`/`RemovedInDjangoXX` 警告 + release notes)。推荐 A,理由:契合"别破坏现有项目"。
+</DECISIONS>
+
+<ASSUMPTIONS>
+- 已实地确认存在:`django/contrib/auth/middleware.py`、`django/contrib/auth/__init__.py`(含 `get_user`/`aget_user`/`authenticate`/`login`/`logout` 及各 `a*` 异步版)、`django/contrib/sessions/middleware.py`、`tests/auth_tests/test_middleware.py`、`tests/auth_tests/test_remote_user.py`、`tests/runtests.py`。
+- 当前为 Django 框架源码仓(浅克隆,git 历史仅见 1 次提交),分支 `main`;假定用户确实要改框架本体而非某个下游项目的自定义中间件 —— 若实为后者,请先纠正范围。
+- `docs/ref/middleware.txt` / `docs/topics/auth/` 仅按 Django 惯例推断,**执行者需先实地确认真实路径**再更新文档。
+- 未对各方法逐行核验潜伏缺陷(本环节只产出提示,不执行);已要求执行者按维度系统排查并给 `文件:行` 证据。
+</ASSUMPTIONS>
+=== DONE rc=0 ===

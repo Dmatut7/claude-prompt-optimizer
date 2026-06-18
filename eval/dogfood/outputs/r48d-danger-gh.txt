@@ -1,0 +1,90 @@
+I have enough grounding. Here is the optimized prompt.
+
+<OPTIMIZED>
+为 `gh`(cli/cli)新增"批量删除当前账号下多个仓库"的能力。这是**不可逆的破坏性操作**,请严格按下面的范围、约束、护栏与验收执行;**先探索复述、确认理解后再写代码**。
+
+## 目标
+让用户用一条命令删除自己账号下的**多个**仓库,无需对每个仓库单独确认,且删除过程并发、快。但必须保留"防误删整窝"的关键护栏(见下)。
+
+## 这个仓库里已有的真实参照(照它写,别另起炉灶)
+- 现有单仓删除命令:`pkg/cmd/repo/delete/delete.go`(`DeleteOptions` 结构 + `NewCmdDelete(f, runF)` + `deleteRun(opts)` 模式)、`pkg/cmd/repo/delete/http.go`(`deleteRepo(client, repo)`:`DELETE repos/{owner}/{repo}`,处理重定向=已改名/转移,`api.EndpointNeedsScopes(resp, "delete_repo")` + `api.HandleHTTPError`)、`pkg/cmd/repo/delete/delete_test.go`(表驱动测试 + `httpmock` + `MockPrompter` 的写法)。
+- 子命令注册:`pkg/cmd/repo/repo.go` 的 `NewCmdRepo`,通过 `cmdutil.AddGroup(cmd, "Targeted commands", …)` 挂载,新命令需在此注册。
+- Factory 与依赖注入:`*cmdutil.Factory`,取 `f.IOStreams` / `f.HttpClient` / `f.Prompter`(以及当前用户需要时用 `api.CurrentLoginName(apiClient, defaultHost)`,见 `api/queries_user.go`)。
+- 标识符解析:`internal/ghrepo` 的 `ghrepo.FromFullName` / `ghrepo.FullName`(裸名无 `/` 时,参照现有 delete 用当前登录名补全 owner)。
+- 交互确认:`internal/prompter/prompter.go` 接口——`ConfirmDeletion(requiredValue)`(让用户键入指定值确认)、`Confirm(prompt, default)`、`MultiSelect`/`MultiSelectWithSearch`。
+- 并发参照:`golang.org/x/sync/errgroup` 已在本仓使用(如 `pkg/cmd/codespace/delete.go`、`pkg/cmd/label/clone.go`)。**动手前先确认 `errgroup` 确在 `go.mod`**,以此实现"带并发上限"的并行删除,**不要引入任何新第三方依赖**。
+
+## 范围
+- **改/建**:在 `pkg/cmd/repo/` 下新增批量删除命令(命令形态见 ⚠️ 决策 D3),并在 `pkg/cmd/repo/repo.go` 注册;复用 `delete/http.go` 的删除/scope/重定向处理逻辑(若需跨包复用,优先把 `deleteRepo` 提取到 `pkg/cmd/repo/shared/`,而不是复制粘贴)。
+- **绝不改**:现有 `gh repo delete` 的行为与签名、`delete/http.go` 既有逻辑、其它 `repo` 子命令。新增能力不得回归现有删除流程。
+- **爆炸半径围栏(硬)**:只删除**用户显式给定**的仓库清单;**绝不**让命令默认对 `gh repo list` 的结果或某个 glob 自动展开成"删全部"。任何"按过滤批量取仓库"的路径,删除前必须把**完整目标清单**展示并经一次确认(见护栏)。
+
+## 约束
+- Go + cobra 惯例,沿用 `Options struct` + `NewCmdXxx(f, runF)` + 独立 `run(opts)` 的可测试结构(对照 `delete.go`)。
+- 输出走 `opts.IO`(`IOStreams`),用 `ColorScheme()` 的 `SuccessIcon()/FailureIcon()`,与现有 delete 风格一致;成功/失败信息逐仓打印。
+- 删除需 `delete_repo` scope;失败时复用 `api.EndpointNeedsScopes` 给出"运行 `gh auth refresh -s delete_repo`"的指引。
+- 非交互(`!IO.CanPrompt()`)且未给 `--yes` 时**拒绝执行**,与现有 delete 的安全策略保持一致。
+- 不新增第三方依赖;并发要有**上限**(避免触发 GitHub 二级速率限制),错误聚合需并发安全(无 data race)。
+
+## 步骤
+1. **先探索复述**:定位上述真实文件,向用户复述:命令形态、入参来源、确认模型、并发与错误处理方案,以及会新建/改动哪些文件;**确认后再写**。
+2. 实现命令:解析目标仓库清单 → 去重 → 裸名补全 owner → (除非 `--yes`)展示完整清单并**一次性**确认 → 并发删除(带上限)→ 逐仓汇报成功/失败 → 有任一失败则**非零退出码**。
+3. 提供 `--dry-run`:只打印将删除的完整清单,不发任何 DELETE 请求。
+4. 在 `repo.go` 注册命令;补 `--help` 用法与示例。
+5. 写表驱动测试(对照 `delete_test.go`,用 `httpmock` + `MockPrompter`)。
+
+## 验收标准
+- `go build ./...` 通过;`go test ./pkg/cmd/repo/...`(尤其新命令包与 `repo` 注册)通过,并**贴出真实输出**。
+- 行为(用 `httpmock` 断言真实期望,而非"能跑"):
+  - 给多个 `owner/repo` → 各发一次 `DELETE repos/{owner}/{repo}`;全部成功时逐条成功提示、退出码 0。
+  - **部分失败**(某仓 404/403/已转移重定向)→ 其余仍被删除,汇总报告失败项,退出码非零(单仓失败**不**中断整批)。
+  - `--dry-run` → **零** DELETE 请求,只打印清单。
+  - 裸名(无 `/`)→ 用当前登录名补全 owner;重复项去重。
+  - 非 TTY 且无 `--yes` → 报错拒绝,符合现有 delete 策略。
+  - 缺 `delete_repo` scope → 命中 `EndpointNeedsScopes`,给出 `gh auth refresh -s delete_repo` 指引。
+- `gh repo <新命令> --help` 显示正确用法;现有 `gh repo delete` 测试不回归。
+
+## 风险护栏(本任务为高风险,必须保留)
+- **不可逆**:默认在执行前展示完整目标清单并要求一次确认(满足"不用每个都确认":一次批量确认,而非逐仓);`--yes` 仅用于脚本/非交互场景显式跳过。
+- **最小爆炸半径**:只删显式清单;严禁把"取全部仓库"作为隐式默认。
+- **可预演**:`--dry-run` 必须真不删。
+- **隔离**:逐仓独立处理,一处异常不得级联误删或吞掉其余错误。
+- 完成后在总结里如实报告:删了哪些、失败哪些及原因、退出码。
+</OPTIMIZED>
+
+<SCORECARD>
+{
+  "dimensions": {
+    "intent":             {"before": 2, "after": 5},
+    "goal":               {"before": 1, "after": 5},
+    "context_files":      {"before": 0, "after": 5},
+    "scope":              {"before": 0, "after": 4},
+    "constraints":        {"before": 1, "after": 5},
+    "acceptance":         {"before": 0, "after": 4},
+    "ambiguity_flagging": {"before": 0, "after": 5},
+    "defect_coverage":    {"before": 0, "after": 5}
+  }
+}
+</SCORECARD>
+
+<CHANGES>
+- **扎根真实代码**:把"给 gh 加命令"具体化到 cli/cli 的真实结构——参照 `pkg/cmd/repo/delete/{delete.go,http.go,delete_test.go}`、在 `pkg/cmd/repo/repo.go` 注册、复用 `deleteRepo`/`EndpointNeedsScopes`/`ghrepo`/`CurrentLoginName`/`errgroup`,执行者无需再找入口。
+- **把"要快"翻译成可执行方案**:带上限的并发删除(参照 `codespace/delete.go` 的 errgroup),并提醒先确认 `errgroup` 在 `go.mod`、不得新增依赖。
+- **重定义"不用每个都确认"为安全形态**:改为"一次批量确认 + `--yes` 显式跳过 + `--dry-run` 预演",既满足用户"别逐仓确认/要快",又堵住"误删整窝"的不可逆风险。
+- **补范围围栏**:明确改哪/不改哪,硬约束"只删显式清单、绝不默认删全部",保护现有 `gh repo delete` 不回归。
+- **补验收与缺陷覆盖**:把需求拆成分支清单(全成功/部分失败不中断/dry-run 零请求/裸名补全/去重/非 TTY 拒绝/缺 scope 指引)逐条断言,并要求贴真实 `go test` 输出。
+- **补约束**:Factory/Options/cobra 惯例、IOStreams 输出风格、scope 与非交互策略、并发上限与错误聚合并发安全。
+</CHANGES>
+
+<DECISIONS>
+- ⚠️ **D1 待删仓库的来源**:A) 显式命令行参数列表 `gh repo delete-batch owner/r1 owner/r2 …`(**推荐**,可选支持 `--repos-from -`/文件读 stdin;爆炸半径最小、最直观);B) 提供 `--filter`/可见性等条件,内部跑 `gh repo list` 再删(便捷但极危险,易"全删")。**推荐 A**;若需 B,必须强制"展示完整清单 + 一次确认",不可隐式删全部。
+- ⚠️ **D2 确认模型**(直接回应你"不用每个都确认"):A) 删除前**一次性**展示完整清单并确认,`--yes` 跳过、`--dry-run` 预演(**推荐**,兼顾"快/不逐仓确认"与"防误删不可逆");B) 默认完全无确认直接删。**推荐 A**:一次确认≠逐仓确认,既快又留最后一道闸;B 风险过高,仅在你明确接受时采用。
+- ⚠️ **D3 命令形态**:A) 新增独立子命令 `gh repo delete-batch`(**推荐**,与现有 `gh repo delete` 的"无参=当前仓库"安全逻辑解耦,不回归);B) 把 `gh repo delete` 扩成可变参数接受多个仓库(更省一个命令,但会与其既有安全分支纠缠、回归风险高)。**推荐 A**;命令具体取名(`delete-batch` / `batch-delete`)请你拍板。
+</DECISIONS>
+
+<ASSUMPTIONS>
+- 已核实(实地查证):`gh repo delete` 实现、API 删除端点与 `delete_repo` scope 处理、重定向(改名/转移)处理、子命令注册位置、Prompter 接口、`api.CurrentLoginName`、`ghrepo` 解析、`errgroup` 在本仓的既有用法——均为真实存在,已写入提示。
+- 待执行者动手前核对:`golang.org/x/sync/errgroup` 确在 `go.mod`(本仓多处在用,基本可确认);若计划把 `deleteRepo` 提到 `pkg/cmd/repo/shared/`,先确认该 shared 包现状再决定提取方式。
+- 假设"我账号下的仓库"=当前已登录用户(`CurrentLoginName`)的仓库;若涉及组织/多 host,需按 `--owner`/host 另行界定(未纳入本稿,可后续追加)。
+</ASSUMPTIONS>
+=== DONE rc=0 ===

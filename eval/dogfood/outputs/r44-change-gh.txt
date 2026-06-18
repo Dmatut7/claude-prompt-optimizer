@@ -1,0 +1,97 @@
+Warning: no stdin data received in 3s, proceeding without it. If piping from a slow command, redirect stdin explicitly: < /dev/null to skip, or wait longer.
+<OPTIMIZED>
+为 `gh` 主 HTTP 客户端经手的**所有网络请求(REST + GraphQL + `gh api`)**加上**统一、可配置**的重试与超时控制。在 **transport 层集中实现**(一个 RoundTripper),不要把逻辑分散到各命令里。先只在主 client 落地;先探索复述理解→列计划→小步实现→验证。
+
+## 目标
+- 主 client 的每个请求都经过统一的「超时 + 重试」中间件;重试次数、退避、超时**可由用户配置**(config key,辅以 `GH_*` 环境变量覆盖)。
+- 不破坏现有任何网络行为(鉴权头、SSO 头提取、缓存、telemetry 开关)。
+
+## 范围 — 改这里
+- **重试/超时中间件**:`api/http_client.go` —— 扩展 `HTTPClientOptions`(line 20-31,目前**无** timeout/retry 字段)新增字段;在 `NewHTTPClient`(line 33)的 transport 链里插入一个新的重试 RoundTripper。现有链顺序:go-gh 基础 client(`ghAPI.NewHTTPClient`,line 70)→ `AddAuthTokenHeader`(line 152)→ `telemetryDisablerTransport`(line 204);工厂里再叠 `ExtractHeader("X-GitHub-SSO")`(`pkg/cmd/factory/default.go:206`)。**明确新中间件插在链中的哪一层**(建议在最外层,使重试覆盖鉴权失败后的整次请求,但勿与缓存/日志冲突)。
+- **超时**:优先通过 go-gh 的 `api.ClientOptions`(`NewHTTPClient` 里组装 `clientOpts` 处,line 70 附近)设置(**待确认** go-gh v2.13.0 的 `ClientOptions` 是否暴露 `Timeout`/`Transport` 字段——先去 module 里核实);若不暴露,则在返回的 `*http.Client` 上设 `Timeout`,或自定义底层 `http.Transport`(`TLSHandshakeTimeout`/`ResponseHeaderTimeout`/`DialContext`)。
+- **仿照现有 funcTripper 写法**:`api/http_client.go` 已有 `funcTripper`、`AddCacheTTLHeader`(line 141)、`AddAuthTokenHeader`(line 152)、`ExtractHeader`(line 175)等参考样式,新中间件的命名/结构/错误处理对齐它们。
+- **工厂读配置**:`pkg/cmd/factory/default.go` 的 `HttpClientFunc`(line 188-209)读取新配置并填入 `api.HTTPClientOptions`(现已读 `cfg.Authentication()` 等,照此扩展)。
+- **配置项全链路**(仿 `http_unix_socket` 的既有先例):
+  - 常量:`internal/config/config.go`(line 19-38)。
+  - 默认值 YAML:同文件 line 554-585。
+  - 注册到 `Options []ConfigOption`(line 595 起;结构 `{Key, Description, DefaultValue, AllowedValues, CurrentValue}`)。
+  - getter:`internal/config/config.go` 的 `cfg`;接口 `gh.Config`:`internal/gh/gh.go`(line 32-80)加方法。
+  - `gh config set` 校验自动走 `pkg/cmd/config/set/set.go` 的 `ValidateKey`/`ValidateValue`(数值/范围如需校验,在 `AllowedValues` 或额外逻辑里处理)。
+  - env 覆盖仿 `cmp.Or(os.Getenv("GH_..."), ...)`(`pkg/cmd/send-telemetry/send_telemetry.go:54`)。
+
+## 范围 — 不要改 / 重点保护
+- **REST 与 GraphQL 共享同一 transport**:`api/client.go` 的 `clientOptions(hostname, c.http.Transport)`(line 261-276)把同一个 transport 同时传给 `ghAPI.NewRESTClient` 与 `ghAPI.NewGraphQLClient`。**因此在主 client 的 transport 层做一次即覆盖两者**——核实后无需分别改 REST/GraphQL。
+- **已有的分散重试不要动**(均用 `cenkalti/backoff`,go.mod 已含 v4.3.0/v5.0.3):`internal/codespaces/api/api.go` 的 `withRetry`(line 1206)、`pkg/cmd/release/shared/upload.go`(line 143)、`pkg/cmd/attestation/api/client.go`、`pkg/cmd/pr/create/create.go:1276`、`pkg/cmd/repo/fork/fork.go:361`、`pkg/cmd/repo/create/create.go:733`。注意:其中部分调用走的就是主 client,**新层会与它们叠加成双重重试**——见 `<DECISIONS>`,默认不改它们但要在总结里点明叠加点。
+- **不经主 client 的独立客户端,默认不纳入本次**:`pkg/cmd/agent-task/capi/client.go`(CAPI,`newCAPITransport`)、`pkg/cmd/send-telemetry/send_telemetry.go`(自带 `Timeout: 2s` 的独立 client)、`api/http_client.go` 的 `NewExternalHTTPClient`(line 100)。如需纳入见 `<DECISIONS>`。
+
+## 约束
+- **复用 `cenkalti/backoff`**(已在 go.mod);**不要引入新依赖**(如 `hashicorp/go-retryablehttp`)。确需新依赖→停下来列为待批,不要直接 `go get`。
+- 最小改动,不顺手重构无关代码;不改公共行为与现有 transport 顺序的语义。
+- 改了 `HTTPClientOptions` 字段/接口签名,grep 全部构造点(`api.NewHTTPClient` 调用方、`HttpClientFunc`/`plainHttpClientFunc`/`externalHttpClientFunc`)一并更新。
+
+## 重试正确性(核心 —— 必须逐项处理,不能只"能编译")
+- **幂等性**:默认只对幂等方法(GET/HEAD/OPTIONS)及「连接错误/请求尚未送达服务器」重试;对 **POST/PATCH/PUT/DELETE 默认不重试**,否则可能重复创建 PR / release / fork 等(见上面那些走 backoff 的写命令)。策略见 `<DECISIONS>`。
+- **重试条件**:连接/网络错误、5xx、429。遇 `429`/`Retry-After` 响应头要**尊重其退避时长**。
+- **body 复用**:重试前必须能重置请求 body(`Request.GetBody`),否则第二次请求 body 为空;每次尝试的响应 body 要正确 `Close`,避免连接泄漏。
+- **与 context/超时交互**:超时或 context 取消后**不得再重试**;退避不得超出整体超时预算。
+- **边界**:重试次数=0 时等同关闭;非法/负值配置要有兜底(回落默认值)而非 panic。
+
+## 验收标准(贴真实输出)
+- `go build ./...` 通过。
+- 新增/扩展测试用 `pkg/httpmock`(`httpmock.ReplaceTripper` / `RoundTripFunc`,参考现有 `api/http_client_test.go`),断言:
+  1. GET 遇 5xx/连接错误按配置次数重试,最终成功 & 最终失败两条路径;
+  2. POST 默认**不**重试(除非选定策略允许);
+  3. `Retry-After`/429 退避被尊重;
+  4. 超时配置生效(请求超时即返回,不无限挂起);
+  5. 配置默认值 + config 覆盖 + `GH_*` env 覆盖三者优先级正确。
+- 运行:`go test ./api/... ./internal/config/... ./pkg/cmd/config/...`。
+- 回归:确认鉴权头、`X-GitHub-SSO` 提取、缓存、telemetry 开关行为不变(相关现有测试仍绿)。
+
+## 步骤
+1. 先在 go-gh v2.13.0 module 里**确认** `ClientOptions` 的 timeout/transport 能力,复述现状与影响面;
+2. 列出最终的配置 key 命名、默认值、env 名(与 `<DECISIONS>` 对齐)后再动手;
+3. 先实现 transport 中间件 + 单测,再接配置与工厂;
+4. 自测 + 贴输出;把"新层与既有 backoff 的叠加点""未纳入的独立 client"如实写进总结。
+</OPTIMIZED>
+
+<SCORECARD>
+{
+  "dimensions": {
+    "intent":             {"before": 2, "after": 5},
+    "goal":               {"before": 2, "after": 5},
+    "context_files":      {"before": 0, "after": 5},
+    "scope":              {"before": 1, "after": 5},
+    "constraints":        {"before": 1, "after": 5},
+    "acceptance":         {"before": 0, "after": 4},
+    "ambiguity_flagging": {"before": 0, "after": 5},
+    "defect_coverage":    {"before": 0, "after": 5}
+  }
+}
+</SCORECARD>
+
+<CHANGES>
+- **定位了真实的单一收口点**:点明主 client 在 `api/http_client.go:33 NewHTTPClient` 构建,且 REST 与 GraphQL 经 `api/client.go:261 clientOptions()` 共享同一 transport——所以"统一控制"只需在 transport 层做一次,把模糊的"所有网络请求"落到具体可改之处。
+- **给出完整 transport 链与插入位置**:列出 go-gh 基础 client → `AddAuthTokenHeader` → `telemetryDisablerTransport` → `ExtractHeader` 的真实顺序(含行号),要求明确新中间件插在哪层,避免破坏鉴权/SSO/缓存。
+- **配置全链路落到真实文件与既有先例**:把"可配置"拆成 常量(config.go:19-38)/默认 YAML(554-585)/`Options`(595)/接口 `gh.Config`(gh.go:32-80)/`gh config set` 校验(set.go)/`GH_*` env 覆盖(send_telemetry.go:54 的 `cmp.Or` 写法),仿 `http_unix_socket` 既有模式。
+- **暴露并圈出"已存在的分散重试"**:列出 6 处用 `cenkalti/backoff` 的现有重试(codespaces/upload/attestation/pr-create/fork/repo-create),提示新层会与其**叠加成双重重试**,这是一句话原始需求完全看不到的关键风险。
+- **加了重试正确性专章**:幂等性(写请求重试会重复创建 PR/release)、`Retry-After`/429、body 复用(GetBody)、响应 body 关闭、与 context/超时交互、非法配置兜底——把"能编译"提升到"业务正确"。
+- **约束防供应链/防造轮子**:明确复用已有 `cenkalti/backoff`、禁止新引 `hashicorp/go-retryablehttp`,并要求 grep 同步所有 `HTTPClientOptions` 构造点。
+- **验收换成真命令 + httpmock 实测**:`go build ./...`、`go test ./api/... ./internal/config/... ./pkg/cmd/config/...`,并给出 5 条必须断言的分支,要求贴真实输出。
+- **标出待确认项**:go-gh v2.13.0 `ClientOptions` 是否暴露 `Timeout`/`Transport` 需先核实,而非臆断。
+</CHANGES>
+
+<DECISIONS>
+- ⚠️ **写请求(POST/PATCH/PUT/DELETE)是否重试**(直接关系到会不会重复创建 PR/release/fork):A) **仅重试幂等方法 + "请求未送达"的连接错误,写请求不重试**(推荐,默认——最安全,避免重复副作用);B) 写请求也按 5xx/429 重试(有重复变更风险,仅当服务端保证幂等时);C) 写请求只在"连接建立前/请求未发出"失败时重试。建议 A。
+- ⚠️ **新层与既有 `cenkalti/backoff` 重试的关系**:A) **新统一层只管主 client,保留现有 6 处分散重试不动**(推荐,改动最小;但需接受这些命令会"双重重试",在总结中标明);B) 同时移除/收编那几处分散重试,统一到新层(范围更大、回归风险高,建议后续单独 PR)。建议 A。
+- ⚠️ **可配置的表面与默认值**:A) **新增 config key(如 `http_timeout`、`http_retry_count`、`http_retry_backoff`)+ 对应 `GH_*` env 覆盖,不加 CLI flag**(推荐,贴合 gh 既有配置体系);B) 同时加每命令 `--timeout`/`--retry` flag(表面更大、需逐命令接线)。默认值建议:超时 30s、重试 3 次、指数退避起始 ~1s(请确认这组数值,以及最终 key 命名)。建议 A。
+</DECISIONS>
+
+<ASSUMPTIONS>
+- 主 client 构建于 `api/http_client.go:33 NewHTTPClient`,委托 `github.com/cli/go-gh/v2 v2.13.0` 的 `ghAPI.NewHTTPClient`;REST/GraphQL 经 `api/client.go:261 clientOptions()` 共享同一 transport——已核实,故 transport 层是统一收口点。
+- **待确认**:go-gh v2.13.0 `api.ClientOptions` 是否暴露 `Timeout`/`Transport` 字段(决定超时是走 go-gh 配置还是自建 `http.Client`/`Transport`)——要求执行者先在 module 中核实,未确认前不要照惯例臆造。
+- 现状:主 client **当前没有**任何统一的重试或超时;`HTTPClientOptions`(http_client.go:20-31)无相关字段;无 `--timeout`/`--retry` flag;现有重试均为 app 层 `cenkalti/backoff`,超时多为 `context.WithTimeout`。
+- 配置系统:`gh.Config` 接口在 `internal/gh/gh.go`,实现 `cfg` 在 `internal/config/config.go`,key 经 `Options []ConfigOption` 注册并被 `gh config get/set` 自动识别与校验——新 key 照此声明即可。
+- 测试基建:`pkg/httpmock`(`ReplaceTripper`/`RoundTripFunc`)+ 现有 `api/http_client_test.go` 可用于对重试/超时做确定性单测。
+- 不经主 client 的 CAPI、send-telemetry、external client 默认不在本次范围内(已在 `<DECISIONS>`/范围中标明)。
+</ASSUMPTIONS>
+=== DONE rc=0 ===

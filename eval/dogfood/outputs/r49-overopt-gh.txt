@@ -1,0 +1,74 @@
+I have what I need. The change is a low-risk help-text edit, but the real code has a subtlety worth surfacing. Producing the optimized prompt:
+
+<OPTIMIZED>
+# 任务:补全 `gh repo delete` 帮助文本中关于"非交互环境需 `--yes`"的说明
+
+## 目标
+在 `pkg/cmd/repo/delete/delete.go` 的 `NewCmdDelete`(第 31 行)中,`Long` 字段那段 **heredoc** 帮助文本里,关于"确认提示"的那一段,补一句说明:**在非交互(非 TTY)环境中删除仓库时必须用 `--yes` 跳过确认,否则命令会报错退出。** 仅修改这段帮助文本字符串,不改动任何运行逻辑。
+
+## 范围
+- **只改**:`pkg/cmd/repo/delete/delete.go` 第 42–53 行 `Long: heredoc.Docf(...)` 内、**第 47–49 行**那段确认提示文字(以 `For safety, when no repository argument is provided, the --yes flag is ignored ...` 开头、到 `... gh repo delete owner/repo --yes).` 结尾)。把新句**追加进这同一段**即可。
+- **绝不改**:
+  - `RunE` 内的任何逻辑(第 55–78 行),尤其是两处非 TTY 的判定与错误返回(第 61–67 行的无参数分支、第 69–71 行的 `--yes required when not running interactively`)。
+  - flag 定义(第 81–84 行)、`deleteRun`、`http.go`、任何函数签名或行为。
+  - `Long` 中无关段落(第 43–45 行的总述、第 51–52 行 `delete_repo` 授权说明)的措辞与顺序。
+
+## 关键上下文(真实代码,先读再改)
+- `Long` 用的是 `heredoc.Docf(\`...\`, "\`")`:文本里的 **`%[1]s`** 会被替换成一个**反引号**。所以新句里凡要以代码体呈现的 `--yes` / 命令,**必须写成 `%[1]s--yes%[1]s`**,而不是直接写反引号或裸写 `--yes`——否则渲染出来会出现字面 `%[1]s` 或格式错乱。
+- 缩进:heredoc 内用 **Tab** 缩进,会被 `heredoc` 自动去掉公共前导缩进;新行的缩进/换行风格要与第 47–49 行现有行**保持一致**(注意现有行存在行尾空格,照其风格走,别引入风格突变)。
+- 帮助文本是**英文**(全段为英文),新句也必须用英文写,与上下文一致;不要写中文。
+- 新句要与**真实运行行为**一致:非 TTY、指定了仓库、未加 `--yes` 时,代码在第 69–70 行返回错误 `--yes required when not running interactively` 并退出——这正是要文档化的行为,措辞可与该错误信息对齐。
+
+## ⚠️ 必须处理的一致性陷阱(否则文档会自相矛盾)
+现有这段已经说明:**当不带仓库参数时,`--yes` 会被忽略、强制交互确认**;而代码第 61–64 行进一步表明:**不带参数 + 非 TTY 时,即使加了 `--yes` 也无法非交互删除当前仓库**(返回 `cannot non-interactively delete current repository...`)。
+因此新句**不能**写成笼统的"非 TTY 一律必须 `--yes`",否则与上文冲突、误导用户。正确含义是:**当删除一个明确指定的仓库(`gh repo delete owner/repo`)时,在非交互/非 TTY 环境下必须加 `--yes`,否则命令报错退出。** 落笔时务必与现有"无参数则 `--yes` 被忽略"的规则衔接好,读起来连贯不打架。
+
+## 步骤
+1. 阅读第 42–53 行,确认 heredoc 格式与第 47–49 行现有措辞。
+2. 在该确认提示段内追加一句英文说明,使用 `%[1]s--yes%[1]s` 格式,表达上面"一致性陷阱"里界定的准确含义。
+3. 不触碰其它任何行。
+
+## 验收标准
+- `go build ./pkg/cmd/repo/delete/` 编译通过。
+- 运行 `go run ./cmd/gh repo delete --help`(或 `go build -o /tmp/gh ./cmd/gh && /tmp/gh repo delete --help`)查看渲染结果:新句正常显示,`--yes` 呈现为反引号代码体,**无字面 `%[1]s`**、无格式错乱;新句与原确认段读起来连贯、不与"无参数时 `--yes` 被忽略"矛盾。
+- `go test ./pkg/cmd/repo/delete/` 全部通过(该包测试断言的是运行期错误信息,不断言 `Long` 文本,故不应因此次改动失败;若失败说明误改了逻辑)。
+- 贴出上述命令的真实输出作为证据。
+- 自查:diff 仅落在第 47–49 行所在的 `Long` 字符串内,`RunE`/flags/`deleteRun` 零改动。
+</OPTIMIZED>
+
+<SCORECARD>
+{
+  "dimensions": {
+    "intent":             {"before": 4, "after": 5},
+    "goal":               {"before": 3, "after": 5},
+    "context_files":      {"before": 3, "after": 5},
+    "scope":              {"before": 3, "after": 5},
+    "constraints":        {"before": 2, "after": 5},
+    "acceptance":         {"before": 0, "after": 4},
+    "ambiguity_flagging": {"before": 0, "after": 5},
+    "defect_coverage":    {"before": 1, "after": 4}
+  }
+}
+</SCORECARD>
+
+<CHANGES>
+- **钉死真实位置**:原需求只给到"`NewCmdDelete` 的 `Long`",优化稿定位到 `delete.go` 第 42–53 行 `heredoc.Docf` 块,以及要改的确认段落具体在**第 47–49 行**,并指明该段起止文字,执行者无需再找。
+- **补关键格式约束(防渲染翻车)**:点明 `Long` 是 `heredoc.Docf(..., "\`")`,`%[1]s` 会渲染成反引号 → 新句必须用 `%[1]s--yes%[1]s`,并要求沿用 Tab 缩进与现有行风格、用英文。这是原需求完全没提、但最容易做错的点。
+- **暴露并界定一致性陷阱(核心增值)**:核对真实 `RunE` 逻辑发现非 TTY 有**两条**不同路径——指定仓库未加 `--yes`(第 69–70 行报 `--yes required when not running interactively`)与无参数(第 61–64 行即使加 `--yes` 也报 `cannot non-interactively delete...`)。原需求那句"非 TTY 必须 `--yes`"若照搬会与现有"无参数时 `--yes` 被忽略"矛盾;优化稿要求把新句限定到"删除指定仓库"场景,使文档与代码真实行为一致。
+- **硬化范围围栏**:逐项列出绝不改的行(`RunE` 55–78、flags 81–84、`deleteRun`、无关段落),把"别动逻辑"落到具体坐标。
+- **补可执行验收**:给出真实可跑的 `go build` / `go run ... repo delete --help` / `go test ./pkg/cmd/repo/delete/`,并要求肉眼核对反引号渲染、贴真实输出、确认 diff 仅落在目标字符串内。
+- **已替执行者排雷**:实测确认全仓无 golden 测试 / 生成文档断言该 `Long` 文本(见 ASSUMPTIONS),故改字符串不会破坏快照、也无需重生成 docs——避免执行者多此一举或漏更。
+</CHANGES>
+
+<DECISIONS>
+- ⚠️ **新句的措辞口径(影响文档是否自洽,需拍板)**:
+  - **A(推荐)**:把新句限定到"删除**指定的**仓库"场景——"删除指定仓库时,在非交互/非 TTY 环境必须加 `--yes`,否则命令会以 `--yes required when not running interactively` 报错退出"。理由:与代码真实行为及现有"无参数时 `--yes` 被忽略、且无法非交互删除当前仓库"的说明完全一致,不会误导。
+  - **B**:写成笼统的"非 TTY 一律必须 `--yes`",不区分是否带仓库参数。**不推荐**:与现有段落及第 61–64 行行为矛盾(无参数时加了 `--yes` 仍会被忽略并报另一种错),会误导用户。
+</DECISIONS>
+
+<ASSUMPTIONS>
+- 已实地核验:`pkg/cmd/repo/delete/delete_test.go` 仅断言运行期错误/警告信息(如第 44/58/64/70/77 行),**不**断言 `Long` 帮助文本;全仓 grep `For safety, when no repository` 只命中 `delete.go` 一处,无 golden 文件 / 生成 markdown 引用该段 → 仅改此字符串不会破坏任何快照,亦无需重新生成文档。
+- 已核验:`Long` 为 `heredoc.Docf(\`...\`, "\`")`,`%[1]s` → 反引号;现有第 47–49 行存在行尾空格,属既有风格。
+- 假设此次只做"加一句说明",不顺带调整无关段落或修复其它措辞(如需一并润色,请另行说明)。
+</ASSUMPTIONS>
+=== DONE rc=0 ===

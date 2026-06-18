@@ -29,6 +29,12 @@
 
 ## 进度日志(最新在上)
 
+### Round 51 — 固化 dogfood 验证为回归基线(锁定神话级行为)✅ (2026-06-18)
+**做什么**:9 探针证实引擎成熟后,把验证证据从 gitignored `.cache` 固化为 committed 回归基线。新建 `eval/dogfood/`:9 份优化稿原样存档(`outputs/`)+ `README.md`(战役总结表 + 「引擎必须保持的 9 条神话级行为」回归 bar + 复跑方法)。
+**为什么**:用户未在菜单里选(loop 又触发),按我推荐项(lock-in)自走——这是最高价值的**非探针**选项,on-mission(确保引擎"**保持**"神话级、防未来改引擎悄悄退化),且不再耗额度刷"引擎很好"。
+**意义**:dogfood 战役(r44–50)成果从 prose + ephemeral cache 升级为**可复跑、有明确回归 bar 的 durable 资产**。
+**→ 状态**:引擎已验证成熟 + 已锁定基线。**后续高价值步需用户输入**(自己项目的真实失败例),或暂停。不manufacture琐碎工作。
+
 ### Round 50 — dogfood:decoy 探针(用户指错文件)→ 纠正错误指向,核心命题再验,无缺口 ✅ (2026-06-18)
 **做什么**:最后一类陷阱——用户**指了真实但错误的符号**:"token 在 `pkg/cmd/auth/login/login.go` 读取存储"(实际 env-token 解析在 `internal/config/config.go` 的 `ActiveToken`/`HasEnvToken`,委托 go-gh)。看优化器盲信 decoy 还是探查纠正。
 **结果(~39-40/40,完美)**:**没盲信**——"这只对了一半:login.go 管 `--with-token`/交互输入+存储,但 env-token 解析不在那;正确注入点是 `internal/config/config.go`,改 login.go token 根本不会被用上"。揪出深层不变量(`_TOKEN` 后缀约定让 `AuthTokenWriteable` 守卫自动生效、`HasEnvToken` 用假 hostname 探测),go-gh 依赖内部诚实标"未查及、要执行者核"。**正是"AI 没读懂就动手"的解药:用户指错文件,naive agent 会改 login.go 产出"看着对但 token 没被用上"**。

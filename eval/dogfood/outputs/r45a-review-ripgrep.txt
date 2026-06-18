@@ -1,0 +1,83 @@
+<OPTIMIZED>
+对 ripgrep 仓库中 **`ignore` crate 的 gitignore / ignore 匹配逻辑**做一次系统性代码审查。这是**只读审查任务**:目标是系统性挖出真实缺陷,**先不要改任何代码**;除非我后续另行要求,只产出审查报告。
+
+## 目标
+找出 gitignore / ignore 匹配这块的**业务逻辑缺陷、边界问题、性能隐患**,每条发现都给出 `文件:行` 证据 + 严重程度,并按严重度排序。重点是**能编译、能过 happy-path、但语义错或边界错**的潜伏缺陷,而非表面问题。
+
+## 范围(改哪·不改哪)
+**审查范围(已定位的真实文件,优先按此顺序)**:
+- `crates/ignore/src/gitignore.rs` — 核心。重点函数:
+  - `GitignoreBuilder::add_line`(约 447–528 行):单行 glob 解析。覆盖这些已知微妙点:`#` 注释、`\!`/`\#` 转义、行尾转义空格 `\ ` 与 `trim_right`(已 deprecated)、前导 `/`→`is_absolute`、行尾 `/`→`is_only_dir`、转义斜杠 `\/`(见 issue #2236)、无斜杠时注入 `**/` 前缀、`/**` 重写为 `/**/*`、`has_doublestar_prefix` 判定、`literal_separator(true)` / `backslash_escape(true)` / `allow_unclosed_class` 的组合语义。
+  - `Gitignore::matched`(191)、`matched_stripped`(248):注意 `matches.iter().rev()` 决定**最后命中者优先**的精度语义,以及 `is_only_dir && !is_dir` 的过滤是否正确。
+  - `Gitignore::matched_path_or_any_parents`(223)与 `strip`(275):`assert!(!path.has_root())` 的 panic 面、root 为 `.` 时的特例、`./` 前缀剥离、`is_file_name` 短路是否会误伤含 `.` 的隐藏文件名。
+- `crates/ignore/src/dir.rs` — 匹配编排与优先级。重点:
+  - `Ignore::matched`(401):overrides > ignore > types 的优先级。
+  - `Ignore::matched_ignore`(449):custom_ignore / ignore / git_ignore / git_exclude 跨父目录的优先级,`take_while(|ig| !ig.inner.is_absolute_parent)`、`any_git` / `saw_git` 逻辑、`require_git` 语义。
+  - `add_parents`(182)/`add_child_path`(273)/`absolute_base()` 的 `canonicalize` 与路径 join 去重特例(代码注释里自承 "ham-fisted",含针对 `.` 搜索的 consult 特例)——这是历史 bug 高发区,重点审。
+- `crates/ignore/src/pathutil.rs` — `is_file_name`、`strip_prefix`、`strip_if_is_prefix` 的边界(空路径、纯文件名、Windows 分隔符、UTF-8/非 UTF-8 路径)。
+
+**相邻但需要时才追进去(标明是否查及)**:`crates/ignore/src/overrides.rs`(`matched` 的 `.invert()` 语义)、`types.rs`、`walk.rs`(遍历层如何调用上述 matcher、目录剪枝是否与 `is_only_dir` 一致)、底层 glob→regex 引擎 `crates/globset/`(`GlobSet`/`Candidate`/`matches_candidate_into`)。**默认不通读 `globset` 全量**,仅在某条 gitignore 语义缺陷的根因落在 globset 时才深入,并显式说明。
+
+**绝不改动任何文件**,不重构、不"顺手清理";发现问题写进报告。
+
+## 系统排查维度(按相关性逐项过,不要泛泛列名词)
+对每一维,用"**当前代码会怎样 vs 应该怎样**"的方式核对:
+1. **gitignore 语义正确性(对标 `man gitignore`)**:锚定规则(前导/中间/尾部 `/`)、`**` 的三种位置语义、`is_only_dir` 与目录/文件判定、否定/白名单 `!` 的优先级与"父目录已被忽略则子项无法被重新包含"这一 git 关键规则是否被正确体现。
+2. **匹配优先级 / 最后命中者优先**:`matched_stripped` 的 `.rev()` 与多 gitignore 文件、父子目录叠加时,最终裁决是否与 git 一致;白名单能否错误地翻盘一个更深的 ignore。
+3. **路径剥离与锚定**:`strip` / `absolute_base` 在 root=`.`、绝对路径搜索、含 `./`、隐藏文件(前导 `.`)、符号链接、跨盘符/UNC 路径下是否会错剥或漏剥前缀(对照 CHANGELOG 中"parent directories""absolute paths with global gitignores"等历史修复点)。
+4. **边界 / 异常输入**:空行、纯空白行、仅 `/`、仅 `!`、仅 `\`、未闭合字符类 `[abc`、超长行、非 UTF-8 字节路径、根路径本身、空 glob。逐项说明当前行为是否安全(panic?误匹配?静默忽略?)。
+5. **并发 / 状态**:`matched_stripped` 里 `regex_automata` 的 `Pool` 复用匹配缓冲;`Gitignore`/`Ignore` 跨线程克隆共享(`Arc`)在并行 walker 下是否有可见的竞态或借用陷阱。
+6. **性能隐患**:`matched_path_or_any_parents` 文档自承比自顶向下遍历更贵(逐级 parent 重复匹配);每次匹配 `Candidate::new` 的分配、`GlobSet` 编译规模、大型 gitignore 的内存(对照 CHANGELOG 既往的内存回归修复)。指出热点路径上的重复分配/重复匹配。
+7. **回归 / 覆盖盲区**:哪些分支或场景**没有被现有测试覆盖**(`gitignore.rs` 末尾的 `#[cfg(test)]` 用例、`dir.rs`/`overrides.rs`/`types.rs` 的测试),尤其上面 1–6 中你判断可疑但无测试佐证的点。
+
+## 证据与防误报要求
+- 每条发现:**`文件:行` + 严重程度(高/中/低)+ 为什么是 bug(对照哪条 git 语义或不变量)+ 建议修法方向**。按严重度排序。
+- **先确认再断言**:报某处为 bug 前,核对其调用方、参数语义(如 `is_dir` 来源)、单位/类型;若结论依赖某假设,写成「**若 X 则 bug,请先核 X**」,并把"已确认缺陷"与"待核验疑点"分开两列。把有意为之的正确代码误报成 bug,与漏报同样有害。
+- **可复现**:尽量给出能触发该问题的最小输入(一条 gitignore 规则 + 一个路径 + `is_dir`),或一个最小测试断言期望 vs 实际。
+- **别让一个表层疑点挤掉系统排查**:抓到一处可疑后,仍把该函数/模块的更深逻辑查完。
+
+## 验收(怎样算审查做到位)
+- 覆盖上面 7 个维度,且**显式声明覆盖范围**:列出审了哪些文件/函数、哪些**没看及为什么**(例如"未深入 `globset` 的 regex 编译,因无语义缺陷指向它")。绝不给"已全审过"的错觉。
+- 至少把范围内每个重点函数(`add_line` / `matched_stripped` / `strip` / `matched_ignore` / `absolute_base` 路径 join)各自的结论给出(有问题/经核对无问题/存疑)。
+- 区分"已确认缺陷"与"待核验疑点"两份清单。
+- 报告末尾给出"建议优先修复 Top N"。
+</OPTIMIZED>
+
+<SCORECARD>
+{
+  "dimensions": {
+    "intent":             {"before": 3, "after": 5},
+    "goal":               {"before": 2, "after": 5},
+    "context_files":      {"before": 0, "after": 5},
+    "scope":              {"before": 1, "after": 5},
+    "constraints":        {"before": 0, "after": 4},
+    "acceptance":         {"before": 1, "after": 5},
+    "ambiguity_flagging": {"before": 0, "after": 5},
+    "defect_coverage":    {"before": 1, "after": 5}
+  }
+}
+</SCORECARD>
+
+<CHANGES>
+- **识别为审查型(只读)任务**:明确"先不改代码、产出系统性缺陷报告",避免执行者直接动手改 matcher。
+- **扎根真实代码**:在当前仓 `crates/ignore/src/` 实地定位并写入真实文件、函数与行号(`gitignore.rs` 的 `add_line`/`matched_stripped`/`matched_path_or_any_parents`/`strip`;`dir.rs` 的 `matched`/`matched_ignore`/`add_parents`/`absolute_base` 路径 join;`pathutil.rs`),执行者无需再从零定位。
+- **圈定范围与禁区**:核心审 `ignore` crate 匹配逻辑;`overrides`/`types`/`walk`/`globset` 标为"按需追入并声明是否查及",防止假装通读全库,也防止漏掉真正根因。
+- **把"该查什么"拆成 7 个维度的分支清单**:gitignore 语义、最后命中者优先、路径剥离/锚定、边界异常、并发/Pool、性能、覆盖盲区——并要求用"当前 vs 应该"逐项过,直击 `defect_coverage`。
+- **指向历史高发区**:依据仓库 CHANGELOG 把"父目录 gitignore、绝对路径全局 gitignore、`**`/字面斜杠/`\/` 解析、内存回归"等既往 bug 点列为重点,提高命中率。
+- **强化证据与防误报**:要求 `文件:行` + 严重度 + 理由 + 修法,分"已确认/待核验"两列,先核上下文再断言,并给最小可复现输入。
+- **可验证的验收**:要求显式声明覆盖范围与未查项、对每个重点函数给结论、给 Top N 修复建议——让"审得够不够系统"可被检查。
+</CHANGES>
+
+<DECISIONS>
+- ⚠️ **审查广度**:A) 仅聚焦 `ignore` crate 的 gitignore/ignore 匹配核心(gitignore.rs + dir.rs + pathutil.rs);B) A + 底层 glob→regex 引擎 `crates/globset`;C) A + B + 遍历层 `walk.rs` 集成。**推荐 A(默认)**——痛点与历史 bug 集中在匹配语义本身,globset/walk 仅在根因指向时再追入,性价比最高。选 B/C 会显著增加工作量。
+- ⚠️ **是否做差分对照(behavioral oracle)**:A) 纯静态阅读+推理,辅以最小单测设想;B) 额外用真实 `git check-ignore` 对一组构造用例做差分验证,实证 ripgrep 与 git 的语义偏差。**推荐 A(默认)**——无需额外环境、产出更快;若你要"实证级"结论再选 B(需本机有 git 且额外耗时)。
+- ⚠️ **修复姿态**:A) 只出审查报告,不给改动;B) 报告 + 对"高严重度"项附最小修复 patch 草案(仍不直接落盘)。**推荐 A(默认)**,符合"审查先只读";若你想拿到可直接落地的修法再选 B。
+</DECISIONS>
+
+<ASSUMPTIONS>
+- 已在 `/Users/a1/Desktop/jd/eval/.cache/ripgrep` 实地确认这是真实 ripgrep 仓:匹配逻辑位于 `crates/ignore/src/`(`gitignore.rs` 849 行、`dir.rs` 1377 行、`pathutil.rs` 142 行、`overrides.rs`/`types.rs`/`walk.rs`),上文引用的函数名与行号均来自实读;行号为当前快照,执行者应以符号名为准、行号可能因版本微移。
+- 底层 glob 编译由独立 crate `crates/globset`(`GlobSet`/`Candidate`/`matches_candidate_into`)承担;`matched_stripped` 使用 `regex_automata` 的 `Pool` 复用匹配缓冲——已查及存在,但未深入其内部正确性(留待范围决策 B)。
+- "性能隐患"方向已据代码自带文档(`matched_path_or_any_parents` 注明比自顶向下遍历更贵)与 CHANGELOG 既往内存修复条目锚定,非凭空臆测。
+- 未实际运行测试或 `git check-ignore`;差分验证是否进行取决于上面的决策项。
+</ASSUMPTIONS>
+=== DONE rc=0 ===
