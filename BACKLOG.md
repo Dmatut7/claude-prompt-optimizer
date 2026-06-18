@@ -29,6 +29,19 @@
 
 ## 进度日志(最新在上)
 
+### Round 42 — 干净复验 r37-39 卖点:git 中和后 r39 的 +41pp → +16pp(推翻夸大幅度,方向仍成立)✅ (2026-06-18)
+**做什么**:round 41 发现 express 召回 harness 有 git-diff 泄漏(执行者跑 `git diff` 读注入答案键)。把 `.git` 中和回填到 r39 harness(`eval/recall-express/apply-bugs.ts` 注入后删 .git),**沿用 r39 原版优化稿、只重跑执行+判分 ×4**,看去掉泄漏后 opt 是否仍胜 raw。
+**为什么**:README 头条卖点"两个真实仓 +21~41pp"建立在这套 harness 上;发现泄漏后必须干净复验,确认/修正公开声明(诚实优先于护住卖点)。
+
+| | raw | opt | opt−raw |
+|---|---|---|---|
+| r39 原称(有泄漏) | 56% | **97%** | **+41pp** |
+| **r42 干净(中和)** | **56%**(没变) | **72%**(↓25) | **+16pp** |
+
+**结果(诚实,推翻夸大幅度)**:raw 不变 → r39 raw 几乎没蹭泄漏;**opt 97%→72% → r39 的 opt 大量蹭了 git diff**。逐缺陷:opt 在 E2(4→1)/E3(4→0)/E4(3→2)崩盘——r39 卖点"opt 全抓 E2/E3/E4 隐蔽边界"是读 diff 产物、非语义能力;中和后 opt 真实优势只在 E4/E7/E8。FP:opt 1.50 vs raw 1.25(原称 0.00)→ 无 FP 优势。**方向成立(opt>raw)但 +41pp/FP清零 被严重夸大,干净幅度 ~+16pp(n=4)。**
+**→ 行动**:① **README 头条须修正**(express 56%→72% / +16pp,outward-facing **待用户拍板**,已在对话标红)② Vendure(round 37,75%→96%)同款 harness、很可能同样污染 → **round 43 干净复验**后再定 ③ 其它召回 harness(recall-real broad、recall-v2 fixture)排查同类泄漏。
+**意义**:持续改进的自我审视——不仅改引擎,更揪出并修正**自己过去高估的证据**。这正是用户要的"发现平时不容易发现的问题"——连自家 benchmark 的作弊通道都揪出来了。
+
 ### Round 41 — 量化验证 round 40:弱执行者「跨文件/潜伏缺陷」三方召回(+抓到并修掉度量混淆)✅ (2026-06-18)
 **做什么**:验证 round 40「深挖闸 + 完整性自查」是否真帮弱执行者发现"不易发现的问题"。新建 `eval/recall-express-latent` 靶:干净 express 注入 5 枚**跨文件/潜伏**缺陷(L1 强ETag静默退化弱 / L2 setCharset缺类型抛异常 / L3 目录视图解析错位 / L4 protocol信任反转可伪造https / L5 subdomains off-by-one)——刻意区别于 round 39 的单文件算子翻转(那类 opt 已饱和、测不出 round 40)。三方对比 `raw` / `opt-old`(round39引擎,无深挖闸) / `opt-new`(含深挖闸) × haiku × 3;**优化稿在干净仓生成**(防优化器预先看到 bug)。
 **★ 抓到并修掉一个度量混淆(诚实,方法论)**:首跑 raw-haiku 反常 87% → 读输出发现它逐条写"改前→改后",是在跑 `git diff` 读答案键(express-latent 是 git 仓、注入为未提交改动);opt 把任务框定为"审查 express 框架"故没读 diff、做真语义审查。**raw 87% 是读答案、非找 bug → 对比无效**。修复:`apply-bugs` 注入后删 `.git` 中和、清缓存在中和仓重跑。raw 随之 87%→53%。

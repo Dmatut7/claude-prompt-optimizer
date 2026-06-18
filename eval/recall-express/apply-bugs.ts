@@ -6,7 +6,7 @@
  *   node --experimental-strip-types eval/recall-express/apply-bugs.ts
  * 幂等;find 命中数≠1 报错。注入物在 .cache(gitignore),本脚本+答案键已提交→可复现。
  */
-import { readFileSync, writeFileSync, existsSync } from "node:fs";
+import { readFileSync, writeFileSync, existsSync, rmSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -52,6 +52,11 @@ function main(): void {
   }
   console.log(`\n注入 ${applied} · 已存在 ${already} · 失败 ${failed} / 共 ${BUGS.length}`);
   if (failed) process.exit(1);
+
+  // ★ round 42 加固:删 .git 中和,防审查执行者跑 `git diff` 读出注入差异 = 读答案键
+  // (round 41 在 express-latent 上踩坑后回填到本 r39 harness;gen 在此前、仓干净时已完成,不受影响)。
+  const gitDir = join(REPO, ".git");
+  if (existsSync(gitDir)) { rmSync(gitDir, { recursive: true, force: true }); console.log("✓ 已删除 express/.git(防执行者读 git diff 作弊)"); }
 }
 
 main();
