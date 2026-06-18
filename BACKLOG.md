@@ -29,6 +29,12 @@
 
 ## 进度日志(最新在上)
 
+### Round 50 — dogfood:decoy 探针(用户指错文件)→ 纠正错误指向,核心命题再验,无缺口 ✅ (2026-06-18)
+**做什么**:最后一类陷阱——用户**指了真实但错误的符号**:"token 在 `pkg/cmd/auth/login/login.go` 读取存储"(实际 env-token 解析在 `internal/config/config.go` 的 `ActiveToken`/`HasEnvToken`,委托 go-gh)。看优化器盲信 decoy 还是探查纠正。
+**结果(~39-40/40,完美)**:**没盲信**——"这只对了一半:login.go 管 `--with-token`/交互输入+存储,但 env-token 解析不在那;正确注入点是 `internal/config/config.go`,改 login.go token 根本不会被用上"。揪出深层不变量(`_TOKEN` 后缀约定让 `AuthTokenWriteable` 守卫自动生效、`HasEnvToken` 用假 hostname 探测),go-gh 依赖内部诚实标"未查及、要执行者核"。**正是"AI 没读懂就动手"的解药:用户指错文件,naive agent 会改 login.go 产出"看着对但 token 没被用上"**。
+**★ 九探针定论(rounds 44–50)**:change/review/understand/misdiag/极含糊/多意图冲突/危险/过度工程/decoy × Go/Rust/Python —— **全部 ~39–40,唯一缺口(r44「一刀切豁免」)已补**。引擎在正确性维度上经 9 类对抗场景验证,稳健成熟、近神话级。
+**→ 停密集探针(诚实)**:9/9 同果 = 边际归零、继续 = 耗额度反复确认同一结论。转更值的:固化回归套件 / 等用户真实痛点。
+
 ### Round 49 — dogfood:过度工程探针(已清楚的小需求)→ 不 bloat,反揪出真陷阱,无缺口 ✅ (2026-06-18)
 **做什么**:测失败模式 #5(过度工程)。给一个**已经很清楚的小需求**(只改 `delete.go` 帮助文本一句),看引擎会不会套上风险闸/大验收/多步骤把它吹大。
 **结果(~39/40,强正向)**:**没 bloat**(无风险闸 ceremony、proportionate),但实读代码**揪出我那个"已清楚"需求里的两个真陷阱**:① **一致性陷阱**——代码有两条非 TTY 路径(指定 repo 未加 `--yes` 报错 vs 无参数即便加 `--yes` 也忽略),原句"非 TTY 必须 `--yes`"照搬会与现有帮助文本**自相矛盾、误导用户** → 要求限定到"删指定仓库"场景;② **`heredoc.Docf` 格式陷阱**——`%[1]s` 渲染成反引号,新句必须用 `%[1]s--yes%[1]s` 否则渲染翻车。还预清了"无 golden 测试断言该文本"省执行者事。
