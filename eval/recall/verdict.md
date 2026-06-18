@@ -1,5 +1,8 @@
 # 召回价值定论(用户#5 / 主攻"审查代码"第一优先)
 
+> ## ⚠️ 重要更正(round 42/43,2026-06-18)— 克隆仓上的弱执行者召回数字曾被 git-diff 泄漏夸大
+> 凡"克隆真实仓 + 注入缺陷 + 弱执行者(haiku)审查召回 A/B"的数字(round 37 Vendure、round 39 express,本文件及 `value/verdict.md` 中引用),都曾被 benchmark 的 **git-diff 泄漏**夸大(克隆是 git 仓、注入为未提交改动,haiku 跑 `git diff` 读答案)。中和 `.git` 复验后:express +41pp→**+16pp**、Vendure +21pp→**+6pp**;两仓干净 **+6~16pp**。**fixture 型(round 31,缺陷已提交)与 capable 执行者结论(round 32/33,raw≈opt 饱和)不受影响。** 详见 NOTES + `eval/recall-express/last-result.md` + `eval/recall-real/last-result-weak.md`。
+>
 > 问题:**优化后的审查提示,比随手粗糙提示,能让 AI 多抓出真 bug、少误报吗?到底有没有用、什么条件下有用?**
 > 方法:两臂实验。受控臂 = 自造 fixture(17 缺陷,逐难度可诊断);生态臂 = 真实大仓 Vendure(9 注入缺陷)。
 > 每条件多次独立样本取均值,召回 + 误报一起量,接受"价值可能在精确率/定位而非召回"的结论。
