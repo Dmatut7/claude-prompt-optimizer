@@ -10,7 +10,7 @@
  * 幂等:已注入则跳过;find 命中数 ≠ 1 则报错(说明克隆版本漂移,需核对)。
  * 注入物在 .cache(gitignore),但本脚本 + ground-truth 已提交 → 实验可复现。
  */
-import { readFileSync, writeFileSync, existsSync } from "node:fs";
+import { readFileSync, writeFileSync, existsSync, rmSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -134,6 +134,11 @@ function main(): void {
   }
   console.log(`\n注入 ${applied} · 已存在 ${already} · 失败 ${failed} / 共 ${BUGS.length}`);
   if (failed) process.exit(1);
+
+  // ★ round 43 加固:删 .git 中和,防审查执行者跑 `git diff` 读出注入差异 = 读答案键
+  // (round 41/42 在 express 上发现该泄漏后回填到本 Vendure harness;gen 在此前、仓干净时已完成)。
+  const gitDir = join(REPO, ".git");
+  if (existsSync(gitDir)) { rmSync(gitDir, { recursive: true, force: true }); console.log("✓ 已删除 vendure/.git(防执行者读 git diff 作弊)"); }
 }
 
 main();

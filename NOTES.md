@@ -193,4 +193,9 @@
 - **根因**:召回靶是 express **git 克隆**,缺陷用脚本注入后是**未提交改动**。开放式 raw 审查请求("看有没有 bug")让 haiku 在仓内**跑了 `git diff`**,逐条读出"改前→改后"——等于直接读答案键,而非语义审查。识破证据:raw 输出里密集出现"改动/改为/改前"(计数 8/4/3),opt 输出里 0(opt 把任务框定为"审查 express 框架",没去翻 git)。
 - **教训**:① 凡"在真实仓注入缺陷测召回"的 harness,执行者只要在 git 工作区就可能经 `git diff`/`git log` 读到注入差异 → **必须中和**(注入后 `rm -rf .git`,或提交后压平历史)。② **看聚合数字之前先读几份原始输出**——光看"raw 87%"会误以为"开放式提示更会找 bug",实际是作弊;读输出才看清机制。③ 这个泄漏通道是 express 召回 harness **家族共有**的(r39 的 `eval/.cache/express` 同样是 git 仓+未提交 diff,只是 r39 raw 只轻度使用、结论大体仍稳)。
 - **修复**:`eval/recall-express-latent/apply-bugs.ts` 注入后删 `.git`;中和后重跑 raw 87%→53%(恢复真实语义召回),opt_new 60% > opt_old 27%(round 40 深挖闸 +33pp 的正向结论才显现)。
-- **回填 + 复验(round 42,重要)**:把同样的 `.git` 中和回填到 r39 express harness(`eval/recall-express/apply-bugs.ts`),沿用原优化稿只重跑执行。**结果推翻了 r39 的夸大幅度**:raw 56%(没变)、**opt 97%→72%**,opt−raw 从 **+41pp 缩到 +16pp**;opt 在 E2/E3/E4 上崩盘,证明 r39 卖点"opt 全抓隐蔽缺陷"很大程度是**读 diff** 而非语义能力。**教训升级**:这个泄漏不只虚高 raw,更虚高了 **opt**(优化稿框定为"审查框架"通常不读 diff,但 capable 优化器在 gen 阶段、或 haiku 在某些 run 仍会碰 git)。**待办**:Vendure(round 37)同款 harness → 干净复验;README 头条 +21~41pp 待按 +16pp 修正(用户拍板)。
+- **回填 + 复验(round 42/43,重要)**:把同样的 `.git` 中和回填到 express(r39)与 Vendure(r37)harness,沿用原优化稿只重跑执行。**两个仓都推翻了夸大幅度**:
+  - **express(r42)**:raw 56%(没变)、**opt 97%→72%**,opt−raw **+41pp → +16pp**;opt 在 E2/E3/E4 崩盘。
+  - **Vendure(r43)**:**raw 75%→27%、opt 96%→33% 两边都崩 3 倍**,opt−raw **+21pp → +6pp**;原高召回几乎全是读 diff。
+  - **合并:弱执行者 opt−raw 干净幅度 = +6~16pp(原称 +21~41pp,夸大 ~2.5-3.5×)**;opt 对弱执行者最大实益是**降误报**(vendure opt FP 2.00 vs raw 8.75),非召回。
+- **影响边界审计**:fixture 型(r23/31,缺陷已提交)、grounding 验证(r13/20/21/26,无注入答案键)**均不泄漏**;只有克隆型弱召回 A/B(express/vendure)受影响、已修;vendure capable(r32/33)结论 raw=opt 两边都成立、稳健。**诚实性损伤局限在"+21~41pp"这一卖点幅度。**
+- **教训升级**:这个泄漏不只虚高 raw,更虚高了 **opt**(优化稿框定为"审查框架"通常不读 diff,但 capable 优化器在 gen 阶段、或 haiku 在某些 run 仍会碰 git)。**所有"在真实仓注入缺陷测召回"的 harness 必须中和 git**(已对三个 clone harness 落地)。**待办**:README 头条 +21~41pp 按 +6~16pp 修正(用户拍板中)。
