@@ -29,6 +29,13 @@
 
 ## 进度日志(最新在上)
 
+### Round 60 — 引擎连贯性检查(无需重构)+ 修 wrapper 评分分母 bug(/35→/40)✅ (2026-06-18)
+**做什么**:① 4 条原则加入后通读全引擎查连贯性/bloat;② 转去这轮没碰的交互 wrapper(预览/确认流程)找改进。
+**结果**:
+- **引擎连贯性:无需重构**(诚实)——密但不臃肿、无矛盾,新原则都**条件触发**(复杂/大库触发、低风险别套),dogfood 证明输出右尺寸(r49 没膨胀、审计从没报 bloat);少量概念重叠是不同角度切入、无害。强行精简会冒掉已验证原则的险,不划算。
+- **修了一个真 user-facing bug**:wrapper 预览的清晰度评分写死 `/35`,但评分卡 round 11 起已是 8 维 **/40** → 用户一直看到错的分母。修 `commands/优化.template.md`、`optimize.template.md`、`README:66` 共 3 处 /35→/40(README:78/引擎/rubric 本就是 40,这 3 处是漏同步)。rebuild 后 dist 无 /35 残留,22 测试过。
+**意义**:examining 一直没碰的 wrapper 层就揪出从 round 11 潜伏至今的分母 bug——"平时不容易发现的问题"也包括**自己产品里的陈旧不一致**。
+
 ### Round 59 — 新范式探针:TS 类型(hono)+ 独立审计 → 干净,引擎跨范式泛化 ✅ (2026-06-18)
 **做什么**:之前都 Go/Rust/Python,补 **TS 范式**——克隆 hono(TS web 框架,185 文件),探"给 context 加带类型提示的自定义变量"(测 hono 类型化 `Variables` 机制)。
 **结果(独立 TS 审计:干净)**:类型符号/文件/行号全真实零编造(`Hono<Env>` 泛型、`ContextVariableMap`、`Get/Set` 重载、`createMiddleware`、真实 `declare module` 样板);正确讲清两条路径取舍(泛型透传 vs 全局增强污染);**还揪出 TS 特有潜伏陷阱**——hono 的 `Get<E>` 静态推断 `c.get('user')` 为 `User`,但运行时 set 前是 `undefined`(静态类型"撒谎"),未鉴权路由会崩/假越权,稿子列为头号决策。

@@ -63,7 +63,7 @@ npm run install:cmd      # 构建并安装到 ~/.claude/commands/(全局可用)
 /optimize add an export button to the orders table
 ```
 
-它会:探查你的代码库 → 产出优化后的提示 + 清晰度评分(原始 X/35 → 优化后 Y/35)+ 改了什么 + ⚠️ 需你拍板项 → 等你确认后再执行。
+它会:探查你的代码库 → 产出优化后的提示 + 清晰度评分(原始 X/40 → 优化后 Y/40)+ 改了什么 + ⚠️ 需你拍板项 → 等你确认后再执行。
 
 ### 看看实际效果
 

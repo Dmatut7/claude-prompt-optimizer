@@ -40,7 +40,7 @@ Render the engine output into a **readable preview** rather than dumping raw tag
 ## ✨ Optimized prompt
 <render OPTIMIZED content, cleanly formatted>
 
-## 📊 Clarity score  before <before_total>/35  →  after <after_total>/35
+## 📊 Clarity score  before <before_total>/40  →  after <after_total>/40
 <optional: list per-dimension before→after, highlight the biggest gains>
 
 ## 🔧 What changed
