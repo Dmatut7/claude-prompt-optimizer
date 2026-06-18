@@ -1,0 +1,106 @@
+I have rich, concrete grounding across the real concurrency sites. Producing the optimized review prompt.
+
+<OPTIMIZED>
+# 任务:审查 gh(cli/cli)中并发代码的竞态、共享状态保护缺失与错误吞没
+
+这是一次**只读代码审查**,目标是**系统性挖出**并发相关缺陷,**不要修改任何代码**(除非我后续另行要求)。你要的产出是一份按严重度排序、带 `文件:行` 证据的缺陷清单,而不是补丁。
+
+## 目标
+在仓库 `github.com/cli/cli/v2` 中,排查使用 goroutine / `errgroup` / channel / `sync` 原语 / `sync/atomic` 的真实业务代码,找出三类问题并给出证据:
+1. **数据竞态**:多 goroutine 无同步地读写同一变量/slice/map/struct 字段。
+2. **共享状态保护缺失**:有锁/原子但用得不对(锁范围不够、读路径没加锁、map 并发写、复制了含锁的值)。
+3. **错误被吞**:goroutine 内 `err` 被静默丢弃、`errgroup`/channel 错误没被收集或没回传给用户。
+额外覆盖并发的常见致命形态:**死锁 / goroutine 泄漏 / channel 永久阻塞 / 提前 return 漏 `wg.Done` / 闭包变量捕获错误**。
+
+## 范围(审哪 · 排除哪)
+**审查以下真实业务代码中的并发点**(已实地定位,作为你的起点;每处先读懂上下文再判定):
+
+| 文件:行 | 形态 | 先看什么 |
+|---|---|---|
+| `pkg/cmd/status/status.go:270`(`LoadNotifications`) | `errgroup` worker 池 + `toFetch`/`fetched` channel + `context` 取消 + 单独 goroutine 追加 `s.Mentions`(:326) | 生产者 `toFetch <- n`(:362)是**无 select 的阻塞发送**;worker 出错/ctx 取消后是否会让生产者永久阻塞;`fetched` 关闭与 `<-doneCh`(:373-374)时序 |
+| `pkg/cmd/status/status.go:641` | 三个 `g.Go` 并发跑 `LoadNotifications/LoadEvents/LoadSearchResults`,各自写 `sg` 字段 | 三者写入的字段是否真互不相交;`authErrorsMu`(:184)/`usernameMu`(:187)保护是否覆盖所有读写路径 |
+| `pkg/cmd/label/clone.go:119` | `errgroup.WithContext` worker 池 + `atomic.AddUint32(&successCount)` + `toCreate` channel | 生产者 `toCreate <- createOpts`(:153)同样是无 select 阻塞发送,worker 全部因错误退出时是否死锁 |
+| `pkg/cmd/extension/manager.go:196`(`populateLatestVersions`) | `WaitGroup` + 每 goroutine `e.LatestVersion()` | `e.LatestVersion()` 的返回错误被**完全忽略**——确认是 best-effort 还是掩盖真实失败;各 goroutine 是否真的只写各自的 `*Extension` |
+| `pkg/cmd/skills/search/search.go:836`(`fetchDescriptions`)、`:896`(`fetchRepoStars`) | `sem` 信号量限流 + `mu` 保护 map 写 | `FetchBlob`/`Parse`/`client.REST` 错误被静默 `return`(:855-861、:919)——失败被吞;`mu` 是否覆盖所有对 `descs`/`repoStars` 的访问 |
+| `pkg/cmd/skills/search/search.go:305`/`:393`/`:849`/`:912` | 多组 `WaitGroup`/goroutine 的流式搜索 | 闭包捕获的循环变量、对共享结果结构的并发写 |
+| `pkg/cmd/issue/edit/edit.go:337`(并行更新多 issue) | `editedIssueChan`/`failedIssueChan`(缓冲=len)+ `WaitGroup` + `go func(issue *api.Issue)` | 闭包捕获的 `editable := editable.Clone()`(:358)与 `issueTypeID` 是否每轮正确隔离;`wg.Wait()` 后是否完整 drain 两个 channel(读到 :419 之后) |
+| `api/queries_issue.go:705`(`DeferredUpdateIssue`) | 缓冲 `errCh`(cap=len)+ `WaitGroup` + close/drain | 容量与 goroutine 数是否匹配(防发送阻塞);是否有提前 return 漏 `wg.Done` |
+| `pkg/cmd/codespace/delete.go:180` | `errgroup` + `atomic.AddUint32(&deletedCodespaces)` | 错误既逐个 `Printf` 又 `return`,聚合计数与 `g.Wait()` 首错语义是否一致 |
+| `internal/skills/discovery/discovery.go:650`、`internal/skills/installer/installer.go:97` | `WaitGroup` + `atomic.Int32 done` | 计数器读写、对共享集合的并发写 |
+| `internal/featuredetection/feature_detection.go:234` | `errgroup`,两个 `Query` 写两个独立变量 | 确认写入目标确实互不相交 |
+| `api/queries_repo.go:980`/`:1513`/`:1554`、`pkg/cmd/release/shared/upload.go:120`、`pkg/cmd/release/shared/fetch.go:192`、`pkg/cmd/release/download/download.go:248`、`pkg/cmd/pr/shared/editable_http.go:13`、`pkg/cmd/pr/shared/finder.go:266`、`pkg/cmd/pr/edit/edit.go:414`/`:492`、`pkg/cmd/issue/shared/lookup.go:107`、`pkg/cmd/attestation/api/client.go:187`、`pkg/cmd/repo/edit/edit.go:309`、`pkg/cmd/variable/set/set.go:189`、`pkg/cmd/secret/set/set.go:270`/`:293` | `errgroup` / 裸 goroutine | **我未逐一精读这些**——按同样三类标准逐处过一遍 |
+| `git/client.go:61`(`mu sync.Mutex`)、`internal/telemetry/telemetry.go:255`(`mu sync.RWMutex`) | 长生命周期对象上的锁 | 是否所有字段访问路径都走锁;有无"复制了带锁的结构体"的用法 |
+
+**绝不改任何文件**(本任务只读)。**排除**自动生成与测试桩文件(它们的锁/goroutine 是工具产物,不在审查范围):所有 `*_mock.go`、`*.proto.mock.go`、`*_test.go`、`internal/codespaces/connection/tunnels_api_server_mock.go`、`internal/codespaces/rpc/test/*`、`internal/prompter/prompter_mock.go`。`internal/codespaces/**` 的 RPC/隧道 goroutine 仅在确有耦合时再看,优先级最低。
+
+> 上表是**实地 grep 出的起点,不是全集**。每处都顺**调用链 / 数据流 / 共享状态 / 不变量**向外追一层:谁在 goroutine 启动后还在读写同一状态?被 goroutine 调用的函数内部是否又访问了共享字段?第一遍命中的是"相似",不是"全部"。
+
+## 系统排查维度(逐处对照)
+- **闭包变量捕获**:`go func()` 捕获的循环变量/外层变量,在 goroutine 真正执行时值是否还正确(注意 Go 1.22+ 循环变量语义已变,但被显式共享的外层变量仍会出问题)。
+- **channel 安全**:发送/接收两端的阻塞点;无缓冲或缓冲不足导致的阻塞;`close` 时机;关闭后还发送;对端全部退出后生产者卡死;goroutine 在 ctx 取消后能否真正退出(**阻塞发送必须 select `ctx.Done()`**)。
+- **锁正确性**:写有锁、读无锁?锁粒度是否覆盖"读-改-写"全段?是否对 map 并发写未加锁?是否按值复制了含 `sync.Mutex` 的结构体(`go vet` copylocks)?
+- **atomic 正确性**:是否所有访问都走 atomic(混用裸读会竞态);计数语义是否正确。
+- **WaitGroup**:`Add` 是否在 `go` 之前;每条提前 return 路径是否都 `defer Done`;`Wait` 后是否仍有 goroutine 在写它等待范围外的状态。
+- **错误传播**:goroutine/`errgroup` 内的错误是否被收集并最终回传给用户;`errgroup` 只保留首个错误,被丢弃的其余错误是否重要;channel 上的错误是否被完整 drain。
+- **goroutine 泄漏**:函数返回后是否仍有 goroutine 在跑(尤其早返回/出错路径)。
+
+## 输出格式(每条发现)
+按**严重度(高/中/低)排序**,每条给出:
+- **`文件:行`**(精确到行)+ 涉及的函数/符号名。
+- **问题类型**(竞态 / 共享状态未保护 / 错误吞没 / 死锁 / goroutine 泄漏 / 其他)。
+- **为什么是问题**:具体说清在什么并发交错/输入/时序下出错,会产生什么后果。
+- **触发条件 / 复现路径**:能给出触发输入、调用路径或一个最小并发场景最好。
+- **建议修法**:一句话方向(不要直接改代码)。
+
+**先确认再断言(防误报)**:报某处为缺陷前,先核对上下文/锁覆盖/channel 容量/调用方,确认它**确实错**。若结论依赖某假设(如"所有 worker 可能同时退出""该字段还会被别处读"),写成「**若 X 则 bug,需先核 X**」,并把"已确认缺陷"与"待核验疑点"**分两组列出**。把正确/有意的并发设计误报为 bug,和漏报一样有害。
+
+## 验收 / 验证
+- **静态判定为主**:以上述维度逐处分析为准,结论必须落在真实 `文件:行` 上。
+- **能跑则用竞态检测器佐证**:对**已有单测**覆盖的并发函数,运行 `go test -race ./<对应包>/...` 并**贴真实输出**佐证或排除竞态(注意:很多并发路径直接打 GitHub API,无法在离线/race 环境跑通——这类如实说明"无法用 race 验证,仅静态判定")。先用 `go build ./...` 与 `go vet ./...`(含 copylocks/loopclosure 检查)过一遍,贴输出。
+- **覆盖声明(必给)**:最后明确写出——**审了哪些文件/范围、哪些没看及为什么**(如生成文件、codespaces RPC 等),避免"全审过了"的错觉。凡上表中标"未逐一精读"的文件,要么补查并出结论,要么显式标注"未查及 X,执行者需补查"。
+
+## 步骤
+1. 先复述你对本次审查范围与重点的理解,列出你的排查顺序(建议:先 status.go / label·clone.go / extension·manager.go / skills·search.go 这几个最可能藏问题的,再扫其余 errgroup/goroutine 点)。
+2. 逐处按维度排查,记录 `文件:行` 证据。
+3. 跑 `go vet ./...` 与可行的 `go test -race`,贴输出。
+4. 汇总:已确认缺陷(按严重度) + 待核验疑点 + 覆盖声明。
+</OPTIMIZED>
+
+<SCORECARD>
+{
+  "dimensions": {
+    "intent":             {"before": 3, "after": 5},
+    "goal":               {"before": 2, "after": 5},
+    "context_files":      {"before": 0, "after": 5},
+    "scope":              {"before": 1, "after": 5},
+    "constraints":        {"before": 1, "after": 4},
+    "acceptance":         {"before": 0, "after": 4},
+    "ambiguity_flagging": {"before": 0, "after": 4},
+    "defect_coverage":    {"before": 2, "after": 5}
+  }
+}
+</SCORECARD>
+
+<CHANGES>
+- **识别为审查型任务**:明确"只读不改、系统挖缺陷、按严重度给 `文件:行` 证据",而非让执行者顺手去修——对应评分卡 `defect_coverage` 的核心。
+- **注入真实并发热点(实地 grep + 精读)**:把 `status.go`、`label/clone.go`、`extension/manager.go`、`skills/search.go`、`issue/edit/edit.go`、`api/queries_issue.go`、`codespace/delete.go` 等的**真实文件:行 + 形态 + 先看什么**做成表,让执行者一上来就站在正确位置;原始需求一个具体位置都没有。
+- **点出最值得先查的两个疑点(标为待核验,不预设结论)**:① `status.go:362` 与 `label/clone.go:153` 的**无 select 阻塞发送**在 worker 全退出时可能死锁;② `manager.go:202`、`search.go` 的**错误被静默丢弃**。直击用户问的"竞态 / 共享状态 / 错误吞没"三类。
+- **拆出系统排查维度**:闭包捕获、channel 安全、锁正确性(含 copylocks)、atomic、WaitGroup 提前 return、错误传播、goroutine 泄漏——防止只盯一处而漏掉整类。
+- **划清范围围栏**:显式**排除**所有 `*_mock.go`/`*.proto.mock.go`/`*_test.go`/生成桩,避免在工具产物的锁上浪费且误报。
+- **给出可执行验收**:`go build ./...` / `go vet ./...` / 对有单测的包 `go test -race`,并要求**贴真实输出**;同时承认很多路径打真实 API 无法跑 race,如实降级为静态判定。
+- **加入防误报与覆盖声明**:要求"先确认再断言""已确认/待核验分开列""声明审了哪些、漏了哪些"。
+- **诚实标注未精读项**:把我没逐一精读的 errgroup/goroutine 文件明确列为"执行者需补查",不伪装成已全覆盖。
+</CHANGES>
+
+<DECISIONS>
+- ⚠️ **审查广度**:A) 聚焦上表中的**用户命令业务逻辑路径**(`api/`、`pkg/cmd/`、`internal/{featuredetection,skills,telemetry}`、`git/`),排除 codespaces RPC/隧道与生成桩——**推荐默认**,信噪比最高、可在一轮内做扎实;B) 含 `internal/codespaces/**` 的 RPC/portforwarder/tunnels 全部 goroutine——面大且多为长连接基础设施,易稀释;C) 仅指定某一子系统(如只 `status` 或只 `skills`)。**推荐 A**,因为竞态/吞错最可能藏在并发改共享状态的命令逻辑里,而非生成代码。
+- ⚠️ **是否实跑竞态检测器**:A) **静态审查为主 + 对已有单测的包跑 `go test -race` 佐证**——推荐默认,兼顾证据与可行性;B) 纯静态(更快,但少一层客观佐证);C) 尝试对全部包跑 `-race`——很多并发函数直连 GitHub API,离线环境跑不通,价值有限。**推荐 A**。
+</DECISIONS>
+
+<ASSUMPTIONS>
+- 已实地定位并**精读**:`pkg/cmd/status/status.go`(:180-188、:270-379、:641-666)、`pkg/cmd/label/clone.go:119-157`、`pkg/cmd/extension/manager.go:196-206`、`pkg/cmd/skills/search/search.go:836-936`、`pkg/cmd/issue/edit/edit.go:336-419`、`api/queries_issue.go:705-723`、`pkg/cmd/codespace/delete.go:180-204`、`internal/featuredetection/feature_detection.go:234-243`;以上 `文件:行` 与符号名均真实存在。
+- **未逐一精读**(仅 grep 命中,已在范围表中标注、交执行者补查):`api/queries_repo.go` 的三处 errgroup、`pkg/cmd/release/{shared/upload.go,shared/fetch.go,download/download.go}`、`pkg/cmd/pr/{shared/editable_http.go,shared/finder.go,edit/edit.go}`、`pkg/cmd/issue/shared/lookup.go`、`pkg/cmd/attestation/api/client.go`、`pkg/cmd/repo/edit/edit.go`、`pkg/cmd/{variable,secret}/set/set.go`、`internal/skills/{discovery,installer}`、`git/client.go`、`internal/telemetry/telemetry.go`、`internal/ghcmd/cmd.go:146`、`pkg/iostreams/iostreams.go:379`。
+- 表中"先看什么"列出的死锁/吞错点是**待核验疑点而非已确认缺陷**——我给出了判定依据(无 select 阻塞发送、错误被静默 return),但未追完所有 worker 退出时序,执行者需据上下文确认。
+- 工具链为 Go 1.26(`go.mod` toolchain go1.26.4),`go test -race`/`go vet` 可用;仓库存在 `Makefile` 与既有单测,但部分并发路径依赖真实 GitHub API,race 验证受限。
+</ASSUMPTIONS>
+=== DONE rc=0 ===

@@ -1,0 +1,81 @@
+I now have a complete, grounded picture of the gh CLI config system. Here's the optimized prompt.
+
+<OPTIMIZED>
+**目标**
+为 gh CLI 的 `hosts.yml` 配置增加一个**按账号(per-user)记录"上次使用时间"**的新字段,并保证**对老配置文件向前/向后兼容**:新版 gh 读到没有该字段的老配置不报错、按"从未使用"处理;老版 gh 读到带新字段的配置也不被破坏。先**探查并复述理解 + 列计划**,与用户确认 §"待拍板"中的写入时机后再动手。
+
+**关键背景(本仓真实代码,已核实)**
+- 配置读写核心:`internal/config/config.go`
+  - 键常量(第 20–37 行):`hostsKey="hosts"`、`usersKey="users"`、`userKey="user"`、`oauthTokenKey="oauth_token"`、`versionKey="version"`。
+  - per-user 配置的真实存储路径是 `[]string{hostsKey, hostname, usersKey, username, <key>}`(见 `Login` 第 370/384–385 行、`activateUser` 第 478 行)。新字段应写在这一层。
+  - 账号切换/登录的写入点:`(*AuthConfig).Login`(第 356 行)、`SwitchUser`(第 392 行)、`activateUser`(第 460–490 行,最后调用 `ghConfig.Write` 落盘)。
+  - ⚠️ 注意 `(*cfg).Set`(第 93–104 行)有副作用:给 host 级 key 赋值时会**自动镜像**到当前 active user。写 `last_used` 时**不要走这个 `Set`**,而要直接 `c.cfg.Set([]string{hostsKey, hostname, usersKey, username, lastUsedKey}, ...)`,避免误把时间写到 host 级。
+- 底层 YAML 存储:`github.com/cli/go-gh/v2 v2.13.0` 的 `pkg/config`(`*ghConfig.Config`,方法 `Get/Set/Keys/Remove`,以及 `ghConfig.Write`)。缺失 key 时 `Get` 返回 `*config.KeyNotFoundError`(参考 `multi_account.go` 第 91 行的处理范式)。
+- 迁移机制(若决定需要):接口 `internal/gh/gh.go` 的 `Migration`(`PreVersion()/PostVersion()/Do(*ghConfig.Config)`,第 93–99 行);参考实现 `internal/config/migration/multi_account.go`(其 31–69 行注释正是本仓"向前兼容老版 gh"的设计哲学,务必读);注册/执行点在 `internal/ghcmd/cmd.go:135`(`var m migration.MultiAccount; cfg.Migrate(m)`)。`(*cfg).Migrate` 在 `config.go:182`。
+- 可能的消费/展示点:`pkg/cmd/auth/status/status.go`(`gh auth status` 列账号)。本仓 config 代码目前**没有任何 `time.Time`/RFC3339 用法**,本字段将设立时间格式先例。
+
+**范围(改哪 · 不改哪)**
+- **改**:`internal/config/config.go`(新增 `lastUsedKey` 常量 + 在确认的写入点记录时间戳 + 提供读取/解析 helper);按需在 `internal/gh/gh.go` 的 `AuthConfig` 接口与 `internal/gh/mock/config.go` 同步新方法;若展示则改 `pkg/cmd/auth/status/status.go`;补对应测试(参考 `internal/config/config_test.go`、`auth_config_test.go` 既有风格)。
+- **绝不改**:token 的存取逻辑与 keyring(`oauthTokenKey`、`keyring.*`)、`Set` 的 host→active-user 镜像行为、`MultiAccount` 既有迁移、go-gh vendor 代码、`hostsKey`/`usersKey` 等既有键的语义。
+- **不顺手重构**无关的 auth/config 代码;不改公共 API 的现有签名(只可新增)。
+
+**约束**
+- **纯增量、保兼容**:新字段只新增、缺失即"从未使用";绝不因老配置缺该字段而 panic 或写坏文件。除非 §"待拍板"决定加迁移,否则**不要 bump `version`**——老版 gh 可能据 `version` 校验而拒读(请先在 go-gh `pkg/config` 与本仓确认老版对未知 `version` 的行为,拿不准就不动 version)。
+- 跟随本仓既有写法:键名用 snake_case 字符串常量(与 `git_protocol`/`oauth_token` 一致);错误处理用 `errors.As(&KeyNotFoundError)` 范式;落盘统一走 `ghConfig.Write`。
+- **不引入新依赖**:时间用标准库 `time`;复用现有 `Set/Get/Keys`。
+- 性能/并发:若写入时机选"每次命令"(见待拍板),需正视**多个 gh 进程并发写 `hosts.yml` 的竞态/丢写**——确认 go-gh 的 `Write` 是否原子/加锁,否则需限频或仅在已有落盘点(login/switch)搭车写,避免给每条命令新增一次配置写。
+
+**步骤**
+1. 先用搜索/读取工具复述:per-user 配置真实路径、`Login`/`activateUser` 落盘时机、`Set` 的镜像副作用、`multi_account.go` 的兼容哲学——并向用户确认理解。
+2. 与用户敲定 §"待拍板"两项(写入时机、是否加迁移)后再编码。
+3. 新增 `lastUsedKey="last_used"` 常量;实现写入(在确认的时机,直接写 `[hosts,host,users,user,last_used]`,RFC3339/UTC)。
+4. 实现读取 helper:缺失/空/格式非法都安全降级为"无/从未"(不 panic)。
+5. 如需展示,改 `gh auth status`;如决定加迁移,照 `MultiAccount` 新建并在 `cmd.go:135` 注册。
+6. 同步 `AuthConfig` 接口与 mock;grep 所有调用点一并更新。
+7. 写测试并贴真实输出。
+
+**验收标准(须贴真实命令输出为证)**
+- 构建/测试:`go build ./...`、`go test ./internal/config/...`(若动 status 再加 `go test ./pkg/cmd/auth/...`)全绿。先确认本仓用 `go test`(无 `npm`)。
+- **向后兼容**:用一份**不含** `last_used` 的老 `hosts.yml` 跑读取路径与 `gh auth status`,断言不报错、显示"从未使用/空",且**不会**在未触发写入时改写该文件。
+- **写入正确**:在选定时机后读回 `hosts.yml`,断言时间戳写在 `hosts.<host>.users.<user>.last_used`、为合法 RFC3339,且**未**污染 host 级或其他账号。
+- **分支覆盖**(逐条断言真实期望,非"能编译"):① 字段缺失;② 字段为空串;③ 时间戳格式损坏;④ 多账号下只更新当前账号;⑤ `gh auth logout` 删除该 user 后字段随之消失不残留;⑥(若选"每次命令"写入)并发两个 gh 进程不丢写/不损坏文件。
+- **向前兼容**:确认未非法 bump `version`(或迁移的 Post/Pre 版本链正确且不阻断老版读取)。
+
+**先探索复述 → 列计划 → 经用户确认待拍板项 → 再动手;分小步、可回退。**
+</OPTIMIZED>
+
+<SCORECARD>
+{
+  "dimensions": {
+    "intent":             {"before": 3, "after": 5},
+    "goal":               {"before": 2, "after": 5},
+    "context_files":      {"before": 0, "after": 5},
+    "scope":              {"before": 1, "after": 5},
+    "constraints":        {"before": 2, "after": 5},
+    "acceptance":         {"before": 0, "after": 5},
+    "ambiguity_flagging": {"before": 0, "after": 5},
+    "defect_coverage":    {"before": 0, "after": 4}
+  }
+}
+</SCORECARD>
+
+<CHANGES>
+- **扎根真实代码**:把"加个字段"落到真实路径 `hosts.<host>.users.<user>.<key>` 与真实符号 `Login`/`SwitchUser`/`activateUser`/`hostsKey`/`usersKey`(`internal/config/config.go`),并点名迁移参考 `migration/multi_account.go` 与注册点 `internal/ghcmd/cmd.go:135`。
+- **挖出隐蔽陷阱**:提示执行者绕开 `(*cfg).Set` 第 93–104 行的"host→active user 镜像"副作用——否则 `last_used` 会被错误写到 host 级,这是第一眼看不到的坑。
+- **澄清"兼容"的两个方向**:新版读老配置(缺字段→当"从未使用")与老版读新配置(YAML 忽略未知键、但**别乱 bump `version`**),并指向 `multi_account.go` 的兼容哲学作依据。
+- **补全约束/验收**:改用 `go build`/`go test`(本仓是 Go,无 `npm`),要求贴真实输出;把需求拆成 6 条分支清单逐条断言。
+- **暴露并发/性能风险**:点明"每次命令写"会带来多进程并发写 `hosts.yml` 的竞态与每命令一次落盘的开销。
+- **标范围围栏**:明确不动 token/keyring、不改既有键语义、不顺手重构。
+</CHANGES>
+
+<DECISIONS>
+- ⚠️ **"上次使用"如何定义(决定写入频率/性能/并发风险,核心决策)**:A) **仅** `gh auth login` / `gh auth switch` 时更新(搭已有落盘点,几乎零额外开销、无新竞态)— **推荐默认**,语义"上次切到该账号"足够覆盖多账号场景;B) **每次以该账号执行任意 gh 命令**都更新(最准的"上次活动",但给每条命令新增一次 `hosts.yml` 写、引入多进程并发写竞态);C) A + `gh auth refresh`。理由:A 用极小代价满足"区分活跃/闲置账号"的常见诉求,避免把热路径写入引入认证文件。
+- ⚠️ **是否需要配置迁移 / version bump**:A) **不加迁移**,字段纯惰性写入、缺失即"从未使用"——**推荐默认**,天然满足"兼容老配置"且零破坏面;B) 新增一个 `Migration`(照 `MultiAccount`)在升级时**回填** `last_used`。理由:字段是纯增量的,不像 multi-account 那样需重构既有数据,加迁移=徒增 version 链与老版兼容风险。
+</DECISIONS>
+
+<ASSUMPTIONS>
+- 字段名假定为 `last_used`、值为 **RFC3339 / UTC** 字符串(本仓 config 代码暂无时间格式先例,此为合理默认;若团队有约定可改)。
+- 已核实:per-user 数据真实存于 `[hosts, host, users, user, *]`;`Login`/`activateUser` 已调用 `ghConfig.Write` 落盘,可搭车写入;缺失 key 经 `*config.KeyNotFoundError` 判定;go-gh 版本 `v2.13.0`。
+- **未深入核实、执行者需先确认**:go-gh `pkg/config` 的 `Write` 是否原子/带锁(决定方案 B 的并发安全性);老版 gh 读到更高 `version` 时的具体行为(决定能否 bump version);`gh auth status` 是否确为唯一展示点(grep `UsersForHost`/`ActiveUser` 的其它消费者)。
+</ASSUMPTIONS>
+=== DONE rc=0 ===

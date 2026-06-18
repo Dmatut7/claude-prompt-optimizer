@@ -1,0 +1,101 @@
+I now have a thoroughly grounded picture of the real glob→regex compilation and matching pipeline. Producing the optimized prompt.
+
+<OPTIMIZED>
+# 任务:优化 ripgrep 的 glob→regex 编译与匹配性能(扎根本仓真实代码)
+
+## 背景与目标
+用户观察:当传入大量 `-g/--glob` 模式、或仓库含超大 `.gitignore` 时,ripgrep **启动(构建 glob 集合)** 与 **遍历期匹配** 都会变慢。目标是在 **不改变任何匹配语义** 的前提下,降低「glob 解析→regex 编译」与「逐路径匹配」的开销。
+
+这是一个**性能优化 + 调查**型任务,触及被全工具复用的共享基础设施(`globset` 是已发布 crate,`ignore` 走 walk 全程调用它)。**先探查与基准测量,再动手**;禁止凭直觉改写热点。
+
+## 第一步:先 profile + 复述,再动手(强制)
+1. 先**实测定位瓶颈**,把"启动慢"和"匹配慢"分开归因——不要假设。可用手段(本仓真实存在):
+   - 全端到端:`cargo build --release`,用一个**含超大 `.gitignore`、并叠加几十上百个 `-g` 的真实仓**作为工作负载,多次计时(有 `hyperfine` 就用,否则 `time` + 多轮取中位)。
+   - 微基准:`crates/globset/benches/bench.rs`(用 `#![feature(test)]` + `extern crate test` + `#[bench]`,**需 nightly**:`cargo +nightly bench -p globset`;`[lib] bench=false`)。已有 `ext_*`/`short_*`/`long_*`/`many_short_glob`/`many_short_regex_set`。**若环境无 nightly,停下来告知用户并改走端到端计时**,别假装能跑。
+   - 观察 glob 如何分桶:`globset` 的 `log` feature 会经 `debug!` 打印策略直方图(`crates/globset/src/lib.rs:515` "built glob set; N literals, … N regexes");并可用 `rg --debug`(确认确切 flag)看 ignore/glob 日志,判断到底有多少 glob 落进了**真正用 regex 的桶**。
+2. **复述你对现状的理解**(分桶比例、热点是编译还是匹配、哪条路径主导),列出改动计划,**经用户确认后**再改。
+
+## 范围(改哪里)
+编译与匹配的真实热点集中在 `globset`,被 `ignore` 与 core 复用:
+
+**A. glob→regex 编译(启动成本)**
+- `crates/globset/src/lib.rs`
+  - `GlobSet::new`(:461)——**核心入口**:把每个 glob 按 `MatchStrategy` 分桶(Literal / BasenameLiteral / Extension / Prefix / Suffix / RequiredExtension / Regex),只有落入 `Regex` 桶的才进 `new_regex_set` 编一个 `build_many` 大联合正则。这层分桶正是"避免对字面 glob 跑正则"的关键——优化前先确认它**是否真在生效**(大 `.gitignore` 多为 `*.ext`/字面,理应大量落入 Extension/Literal 桶而非 Regex 桶)。
+  - `new_regex`(:271)/ `new_regex_set`(:287):构建 `regex_automata::meta::Regex`,设了 `nfa_size_limit(10MiB)` 与 `hybrid_cache_capacity(10MiB)`。模式很多时联合 NFA/DFA 的构建是启动主成本之一——评估这些上限、`MatchKind::All`、是否触发昂贵的 DFA 构建。
+  - `RequiredExtensionStrategyBuilder::build`(:1005):对每个 required-ext glob **各编一个独立小正则**(`new_regex`)。大量此类 glob = 大量小正则编译,值得查。
+- `crates/globset/src/glob.rs`
+  - `GlobBuilder::build`(:579)→ `Tokens::to_regex_with`(:673)→ `tokens_to_regex`(:692):逐 token 生成正则串;`char_to_escaped_literal`(:768)对每个字面字符都 `String` 分配。超大 gitignore 下这里是**构建期分配热点**。
+  - `MatchStrategy::new`(:51)及其依赖的 `literal()/ext()/required_ext()/prefix()/suffix()/basename_literal()`:分桶判定逻辑。
+  - `Glob::compile_matcher`(:288):**单 glob** 路径每次都从 `self.re` 重新 `new_regex` 编译(仅单模式场景相关)。
+
+**B. 逐路径匹配(遍历期成本)**
+- `crates/globset/src/lib.rs`:`is_match_candidate`(:350,短路)、`matches_candidate_into`(:442,**对每个候选路径遍历所有策略后 `sort`+`dedup`**)、各策略 `is_match/matches_into`(Literal/Basename/Ext 走 FNV `HashMap`;Prefix/Suffix 走 `AhoCorasick::find_overlapping_iter`;Regex 走 `which_overlapping_matches` + `PatternSet` 池)、`Candidate::from_cow`(:633,每路径算 basename/ext)。
+- `crates/ignore/src/gitignore.rs`:`matched_stripped`(:248,遍历期被 walk 反复调用,逆序取最后匹配)、`strip`(:275)。
+
+**C. 调用方(确认改动真能生效、口径一致)**
+- `crates/ignore/src/gitignore.rs`:`GitignoreBuilder`(:309)、`add_line`(:447)在 :515 用 `GlobBuilder::new(...).literal_separator(true).case_insensitive(...).backslash_escape(true)` 逐行建 glob;`build`(:338)调 `GlobSetBuilder::build`。
+- `crates/ignore/src/overrides.rs`:`OverrideBuilder`/`Override`(`-g` 落点)。
+- `crates/core/flags/hiargs.rs`:`globs()`(:1210)把 `-g/--glob`、`--iglob` 灌进 `OverrideBuilder`。
+- `crates/ignore/src/dir.rs`、`walk.rs`:walk 期匹配驱动——确认匹配频率与你优化的函数在同一热路径上。
+
+## 绝不改(范围围栏 / 缩小爆炸半径)
+- **不改变任何匹配语义**:gitignore "最后匹配优先"(`matched_stripped` 的 `.rev()`)、whitelist/`is_only_dir`、`literal_separator`、`case_insensitive`、`backslash_escape`、`**` 的 `RecursivePrefix/Suffix/ZeroOrMore` 特例(`glob.rs:717-725`)、非 UTF-8 路径(`utf8(false)`/`utf8_empty(false)`)、空集合行为、`PatternSet` 每次 `clear()` 不串味(对应测试 `set_does_not_remember`)。
+- **不动 `globset` 公共 API / 行为契约**(除非下方 D2 用户放行)——它是发布版 `0.4.18`,`GlobSet`/`Glob`/`GlobBuilder`/`Candidate` 对外可见。
+- **不顺手重构**无关代码、不改公共错误类型、不动序列化(`serde_impl.rs`)。
+- **不新增第三方依赖**(优先复用已在 `crates/globset/Cargo.toml` 的 `regex-automata`/`aho-corasick`/`bstr`/`regex-syntax`);确需则停下来列入待批(见 DECISIONS),核验官方 registry 存在并钉死版本。
+
+## 约束
+- 任何用到的 `regex-automata`/`aho-corasick` API、配置项,先在依赖里确认存在再用,别按"应该有"臆造。
+- 优化以**可量化收益**为准:每项改动给出 before/after 数据;无收益或有回归的改动回退。
+- 保持现有代码风格与错误处理范式(参照 `glob.rs`/`lib.rs` 既有写法)。
+
+## 深挖:别只看点名的文件(找不易发现的问题)
+- 从 `globset` 出发,顺**调用链**向外追一层:`globset` 的改动会被 `ignore`(gitignore/overrides/dir/walk)与 `core`(hiargs)全程复用——确认你优化的函数确实在 walk 热路径上,而非冷路径。
+- **同一关注点的多个落点**:正则编译分散在 `new_regex`、`new_regex_set`、`RequiredExtensionStrategyBuilder::build`、`compile_matcher` 四处;别只优化一处就宣称"启动变快"。
+- **潜伏正确性缺陷**:重点找"能编译、过 happy-path、但改了语义"的改动——尤其分桶判定(把本应走 Regex 的 glob 误判进 Literal/Ext 桶会**静默漏匹配/误匹配**)。
+- 出稿/交付前做**完整性自查**:编译四处、匹配各策略、调用方三处是否都核到?未查到的显式标注「未查及 X,执行者需补查」,不要默默漏。
+
+## 验收标准(必须给真实证据)
+1. **正确性零回归**(先于性能):`cargo test -p globset` 与 `cargo test -p ignore` 全绿;再跑全量 `cargo test` 确认无连带回归。**贴真实输出**。
+2. 针对改动**新增/扩展基准或测试**覆盖目标场景:① 超大 `.gitignore`(数千行,混合 `*.ext`/字面/`**`/`{a,b}`/字符类/否定 `!`);② 大量 `-g` 模式。证明分桶与匹配语义不变(对关键路径断言真实期望:命中/不命中、whitelist、目录 vs 文件、大小写、非 UTF-8 路径)。
+3. **性能证据**:给出优化前后对比——`cargo +nightly bench -p globset`(若有 nightly)的相关用例,以及端到端在含超大 `.gitignore`+多 `-g` 的真实仓上的计时(`hyperfine` 或多轮 `time` 中位)。注明工作负载、机器、轮次;说明启动 vs 匹配各自的变化。
+4. **声明覆盖范围**:说清改了哪些函数、测/基准覆盖了哪些场景、哪些**没覆盖及原因**;相邻发现的隐患(没动手改的)记进总结交还用户。
+</OPTIMIZED>
+
+<SCORECARD>
+{
+  "dimensions": {
+    "intent":             {"before": 2, "after": 5},
+    "goal":               {"before": 1, "after": 4},
+    "context_files":      {"before": 0, "after": 5},
+    "scope":              {"before": 1, "after": 5},
+    "constraints":        {"before": 0, "after": 5},
+    "acceptance":         {"before": 0, "after": 4},
+    "ambiguity_flagging": {"before": 0, "after": 5},
+    "defect_coverage":    {"before": 0, "after": 4}
+  }
+}
+</SCORECARD>
+
+<CHANGES>
+- **扎根真实编译/匹配管线**:把模糊的"glob 到 regex 这块"落到具体真实符号——`GlobSet::new`(分桶核心)、`new_regex`/`new_regex_set`(正则编译,带 10MiB nfa/hybrid 上限)、`RequiredExtensionStrategyBuilder::build`(每 ext 各编一正则)、`Tokens::to_regex_with`/`tokens_to_regex`/`char_to_escaped_literal`(构建期分配热点)、`matches_candidate_into`(逐路径 sort+dedup),并附 `文件:行`。
+- **拆分两个被混为一谈的成本**:把"启动慢(构建集合/编译正则)"与"匹配慢(walk 逐路径)"显式分开,要求先 profile 归因,避免盲目优化。
+- **补全调用链**:点出 `-g` 经 `hiargs.rs:globs()`→`OverrideBuilder`、`.gitignore` 经 `GitignoreBuilder::add_line`→`GlobSet`、walk 期经 `gitignore.rs:matched_stripped` 反复调用,确保优化打在真实热路径上。
+- **强制 explore/profile-first + 复述确认**:针对共享基础设施先测后改,降低改错风险。
+- **硬范围围栏 + 语义保护清单**:列出绝不可破坏的匹配语义(最后匹配优先、whitelist、`**` 特例、非 UTF-8、`PatternSet` 不串味等)与"不动公共 API/不加新依赖"。
+- **可执行验收**:给出本仓真能跑的命令(`cargo test -p globset/-p ignore`、`cargo +nightly bench -p globset`),并诚实标注 nightly/`hyperfine` 可能缺失时的退路;要求 before/after 数据与覆盖声明。
+- **补真实 profiling 抓手**:`globset` 的 `log` feature + `debug!` 策略直方图、`rg --debug`,用来验证 glob 实际分桶比例。
+</CHANGES>
+
+<DECISIONS>
+- ⚠️ **优化目标优先级**(决定改哪片代码):A) 先攻**启动/编译**(对应"启动变慢",改 `GlobSet::new`/`new_regex_set`/required-ext/token→regex 分配);B) 先攻**遍历期匹配**(`matches_candidate_into`/各策略/`Candidate`);C) **先 profile 再据数据定**。**推荐 C**——本任务最大风险是优化错地方;先量化归因再投入,通常二者各有可摘的果子。
+- ⚠️ **公共 API / semver 自由度**(决定可选方案空间):A) **仅改内部实现**,`globset` 对外 API 与行为零变化(最安全,patch 级);B) 允许**新增公共 API**(如复用的匹配缓冲/暴露 `PatternSet` 以摊销 `matches_into` 的分配——代码 `lib.rs:903` 有此 TODO),属 semver-minor,收益更大但需协调下游。**推荐 A**;若用户要更大吞吐收益且能接受发版协调,再放行 B。
+</DECISIONS>
+
+<ASSUMPTIONS>
+- 已在本仓核实:`crates/globset/benches/bench.rs` 存在但用不稳定的 `#![feature(test)]`,**需 nightis**(`cargo +nightly bench`);`[lib] bench=false`;全仓**未使用 criterion**。若需稳定工具链下的基准,可能要另加 harness——已在验收里给端到端计时作为退路。
+- 假设存在一个"含超大 `.gitignore` + 大量 `-g`"的真实工作负载用于测量;若没有,执行者需先构造(可程序化生成数千行 gitignore)。
+- `rg` 的调试 flag 我读到 ignore/globset 侧有 `log`/`debug!` 日志,但**确切的 `--debug`/`--trace` 命令行开关名执行者需自行确认**(我未追到 core 的 flag 定义那一行)。
+- 依赖现状(`regex-automata` 含 `meta/hybrid/nfa`、`aho-corasick`、`bstr`、`regex-syntax`)已在 `crates/globset/Cargo.toml` 核实,优化应优先复用它们,不引新包。
+</ASSUMPTIONS>
+=== DONE rc=0 ===
