@@ -1,109 +1,91 @@
-All paths and symbols verified against the codebase. Producing the optimized prompt.
+I have solid grounding from the real code. Producing the optimized prompt.
 
 <OPTIMIZED>
-你的任务是**讲清楚 `gh` CLI 是如何管理"多账号 / 多 host 认证"的,并把整条认证流程在代码里的走法追踪出来**。这是一个**只读的代码理解任务**:产出一份扎根真实代码、带 `文件:行` 证据的流程讲解,**不要修改任何文件、不要重构**。
+# 任务:讲清 gh CLI 如何管理「多账号 / 多 host」认证 —— 在代码里把整条流程追通
+
+这是一个**只读的代码梳理 / 讲解任务**:目标不是改代码,而是**系统性追通** gh 的多账号、多 host 认证机制,产出一份扎根真实代码、带 `文件:行` 证据的流程说明。除非用户另行要求,**不要修改任何文件**。
 
 ## 目标
-输出一份准确、可核对的讲解,让读者能回答:
-- 认证数据**存在哪、长什么样**(磁盘 config 与 OS keyring 的分工);
-- 一个 host 下**多个账号**怎么表示、谁是"当前激活账号";
-- **多个 host** 怎么并存、默认 host 怎么定;
-- 取 token 时的**优先级 / 解析顺序**;
-- `login / switch / logout` 各自在代码里走的**调用链**;
-- 一次 API 请求是怎么从配置里**取到对应 host 的 token 并装进请求头**的。
+说清三件事并给出证据:
+1. **数据模型**:多账号 / 多 host 的凭证在配置里**怎么存**(`hosts.yml` 的结构、安全存储 vs 明文存储)。
+2. **解析顺序**:某次操作要用 token 时,**按什么优先级**取到「当前 host、当前账号」的 token。
+3. **生命周期**:`login / switch / logout / status` 各自如何读写这套结构,以及老配置如何迁移到多账号结构。
 
-## 范围(先读这些真实文件,不要改它们)
-核心存储与解析:
-- `internal/config/config.go` — `AuthConfig` 是认证配置的中枢。重点函数(已核实,行号供起步,可能漂移):
-  - `ActiveToken(hostname)` `:237`、`TokenFromKeyring(hostname)` `:299`、`ActiveUser(hostname)` `:319`
-  - `Login(hostname, username, token, gitProtocol, secureStorage)` `:356`、`SwitchUser(hostname, user)` `:392`、`Logout(hostname, username)` `:428`、`activateUser(hostname, user)` `:460`
-  - `UsersForHost(hostname)` `:493`、`TokenForUser(hostname, user)` `:502`、`keyringServiceName(hostname)`(返回 `"gh:"+hostname`)
-  - 顶部字符串常量:`hostsKey/usersKey/userKey/oauthTokenKey/gitProtocolKey`
-- `internal/keyring/keyring.go` — OS keyring 封装(基于 `zalando/go-keyring`),`Set/Get/Delete`,注意其超时处理。
-- `internal/gh/gh.go` — `gh.Config` / `gh.AuthConfig` 接口契约(`AuthConfig` 是其实现)。
+## 起点锚点(已在本仓核实的真实文件/符号,从这里展开,别从零搜)
+- **接口契约**:`internal/gh/gh.go` —— `Config`(约 L32)与 `AuthConfig` 接口(约 L105),列了 `ActiveToken / TokenFromKeyring / TokenFromKeyringForUser / ActiveUser / Hosts / SwitchUser / TokenForUser / Login / Logout / SetActiveToken` 等方法语义。先读它建立全貌。
+- **核心实现**:`internal/config/config.go` —— 具体 `AuthConfig` 结构(L227)及其方法:
+  - `ActiveToken(hostname)`(L237)—— **解析顺序的关键**:先 `ghauth.TokenFromEnvOrConfig(hostname)`(环境变量/明文配置),为空再按 `ActiveUser` → `TokenFromKeyringForUser`,再回退 `TokenFromKeyring`;source 取值 `keyring` / `oauth_token` / 环境来源。
+  - `Login`(L356)—— 安全存储(`keyring.Set`)vs 明文(`hosts.<host>.users.<user>.oauth_token`)的分叉,以及写 `users.<user>` 条目。
+  - `SwitchUser`(L392)、`activateUser`(L460)—— 切账号时如何在 keyring「active slot」与各 user 槽位间搬移 token。
+  - `Logout`(L428)、`UsersForHost`(L493)、`ActiveUser`(L319)、`Hosts`(L323)、`DefaultHost`(L338)。
+  - 存储键约定:常量 `hostsKey`/`usersKey`/`userKey`/`oauthTokenKey`/`gitProtocolKey`(L27、L36 附近);键路径形如 `hosts.<host>.users.<user>.<key>` 与 host 级 `hosts.<host>.oauth_token`/`user`。把这个**键布局画出来**。
+- **OAuth 登录流**:`internal/authflow/flow.go` —— `AuthFlow`(L30),基于 `github.com/cli/oauth`(web/device 流)、`oauthClientID`、`minimumScopes`、`getViewer` 取登录名,token source 标 `oauth_token`(L123)。
+- **多账号迁移**:`internal/config/migration/multi_account.go` —— `MultiAccount`(L71)及 `Do`(L86),把旧的「host 级单 `oauth_token`」结构迁成 `users.<user>` 子表。**这是「单账号→多账号」演进的关键一环,必须讲到。**
+- **命令入口(读取/写入这套结构的调用方)**:
+  - `pkg/cmd/auth/login/login.go` —— `loginRun`(L168),`--secure-storage`/`--insecure-storage`(L158–162)→ `authCfg.Login`(L215)。
+  - `pkg/cmd/auth/switch/switch.go` —— `NewCmdSwitch`(L24)→ `authCfg.SwitchUser`(L166)。
+  - `pkg/cmd/auth/status/status.go` —— `statusRun`(L192),用 `Hosts()`/`ActiveToken`/`UsersForHost`/`TokenForUser` 列出每 host 每账号(可作为「怎么读这套结构」的活样例)。
+  - `pkg/cmd/auth/shared/login_flow.go` —— 共享交互登录 `Login`(L49)、`GetCurrentLogin`(L252)。
+  - 同目录还有 `logout / refresh / token / setupgit / gitcredential` 作为其它读写方,按需取用。
 
-命令与登录流程:
-- `pkg/cmd/auth/auth.go:NewCmdAuth` — `gh auth` 命令组装配点。
-- 子命令(文件 → 主函数):`login/login.go:loginRun`、`logout/logout.go:logoutRun`、`switch/switch.go:switchRun`(及 `NewCmdSwitch`)、`status/status.go:statusRun`、`token/token.go:tokenRun`、`refresh/refresh.go:refreshRun`、`gitcredential/helper.go:helperRun`、`setupgit/setupgit.go:setupGitRun`。
-- `pkg/cmd/auth/shared/login_flow.go` — `Login(opts)` `:49` 编排登录(git 协议选择、调用 OAuth、写入凭据);`GetCurrentLogin(...)` `:252`、`HasMinimumScopes`。
-- `internal/authflow/flow.go` — `AuthFlow(...)` `:30`(浏览器 OAuth / 设备码,返回 token+username)、`getViewer(...)` `:126`。
+## 必须追清的核心问题(逐条回答 + 给证据)
+1. **配置磁盘布局**:画出 `hosts.yml` 在多账号下的真实层级(host → `user` 活跃指针 → `users.<name>.{oauth_token,git_protocol,...}`),并指出哪些字段在明文、哪些进 keyring。
+2. **token 解析优先级(端到端)**:从一次命令要 token 开始,完整列出顺序:**环境变量 → 明文配置 → keyring(按活跃 user,再回退无名 token)**。明确标注:① `gh.com` 与企业 host 各用哪些环境变量;② 同一 host 配了多个来源时谁赢;③ `source` 字段如何被填。
+3. **切账号语义**:`SwitchUser` 切换时,active token/active user 在 keyring 与配置中的搬移步骤,以及失败/回滚路径。
+4. **安全 vs 明文存储**:`Login` 两条分叉各自写到哪、`keyringServiceName(hostname)` 的服务名构成、读取时如何回退。
+5. **迁移**:`MultiAccount.Do` 具体把旧结构改成什么、版本号(`PreVersion`/`PostVersion`)如何驱动它只跑一次。
 
-Host 解析与 API 粘合:
-- `internal/ghinstance/host.go` — `Default()`、`HostnameValidator`、`GraphQLEndpoint`/`RESTPrefix`、`CategorizeHost`(github.com / ghes / tenancy 分类)。
-- `internal/config/config.go:DefaultHost`(委托给 go-gh 的 `ghauth.DefaultHost()`)。
-- `api/http_client.go` — `NewHTTPClient(opts)` `:33` 与 `AddAuthTokenHeader(rt, cfg)` `:152`(每请求中间件:取 host → `cfg.ActiveToken(hostname)` → 写 `Authorization` 头)。
+## 方法(顺调用链向外追,别只停在点名的文件)
+- 从 `AuthConfig` 接口出发,沿「**接口 → 具体实现 → 命令调用方**」三层对照,确认行为一致。
+- 对每个关注点(取 token、切账号、存储分叉),**grep 出全部落点**再下结论,别写「只此一处」。
+- **依赖边界盲区(重点核实,别想当然)**:`ActiveToken`/`HasEnvToken` 的**环境变量优先级与变量名**(`GH_TOKEN` vs `GITHUB_TOKEN`、`GH_ENTERPRISE_TOKEN` vs `GITHUB_ENTERPRISE_TOKEN`,以及 env 与 config 的先后)实现在**第三方依赖 `github.com/cli/go-gh/v2/pkg/auth` 的 `TokenFromEnvOrConfig` 里,不在本仓**。请到 module 缓存/vendor 里**实读该函数**确认真实优先级,而不是凭直觉或「按惯例」断言;若未能读到,显式写明「env 精确优先级需核 go-gh 的 `TokenFromEnvOrConfig`,我只读到本仓的调用点」。同理,keyring 的底层实现看 `internal/keyring`。
 
-Schema 迁移(单账号 → 多账号的历史):
-- `internal/config/migration/multi_account.go` — `MultiAccount` 迁移,把旧的"每 host 单用户"结构升级为 `hosts.<host>.users.<user>` 多用户结构。
-
-> **绝不改这些文件**;这是阅读理解任务。**禁止把没核实的符号/路径当事实写进去**——每个你引用的函数/类型/字段都必须能在仓里 grep 到;凡未读到或不确定的,显式写「未查及 X / 需先确认」,不要照惯例臆造。
-
-## 需要追清的流程(逐条覆盖,别只讲存储不讲流程)
-1. **磁盘存储模型**:画出 `hosts.yml` 的真实结构——`hosts.<host>.user`(激活用户)、`hosts.<host>.users.<user>`、何时出现明文 `oauth_token`、何时 token 进 keyring(service=`gh:<host>`,key=username,以及 key 为空 `""` 的"遗留/未加用户名"槽)。给一个最小 YAML 示例。
-2. **Token 解析优先级**:逐级列出 `ActiveToken` 的查找顺序——`tokenOverride`(测试用)→ 环境变量(github.com:`GH_TOKEN`→`GITHUB_TOKEN`;其他 host:`GH_ENTERPRISE_TOKEN`→`GITHUB_ENTERPRISE_TOKEN`)→ 激活用户的 keyring token → 遗留(未加 key)keyring token → 明文 config。指明环境变量优先级在哪段代码生效。
-3. **登录流程**:`loginRun` → `shared.Login` → `authflow.AuthFlow`(OAuth)→ `authCfg.Login` → `activateUser` 的完整调用链;说明 `secureStorage` 参数如何决定 token 落 keyring 还是明文。
-4. **切换账号**:`switchRun` → `AuthConfig.SwitchUser` → `activateUser`;说明"把选中用户的 token 搬到激活槽 + 更新 `hosts.<host>.user`"、失败回滚,以及**当当前 token 来自环境变量时为什么 switch 会拒绝/失败**这一非显眼约束。
-5. **登出**:`Logout` 如何移除某用户,以及"该 host 还有其他账号时自动切换激活用户"的行为。
-6. **多 host 并存与默认 host**:`Default()` 与 `DefaultHost()` 的区别、`--hostname` 如何在 login/switch/logout 中归一化与校验、host 如何被分类(github.com / GHES / tenancy)。
-7. **API 取 token 的粘合**:`AddAuthTokenHeader` 如何从 `req.Host`/`req.URL.Host` 取 host、归一化、调 `ActiveToken(hostname)`、并在**重定向导致 host 变化时跳过加头**这一边界细节。
-
-## 约束
-- 中文讲解;**第一手证据优先**:关键论断都给 `文件:行`(行号以实际读到为准,别照搬本提示里的起步行号)。
-- 区分"代码里确实如此"与"推测":拿不准的写成「疑似 / 待核」。
-- `internal/config` 大量委托给外部库 `github.com/cli/go-gh/v2/pkg/auth`(如 `ghauth.DefaultHost/KnownHosts/TokenFromEnvOrConfig/NormalizeHostname`):**讲清边界**——哪些逻辑在本仓、哪些在 go-gh;go-gh 内部细节如无法在本仓佐证就标注"在依赖库中,未展开",别编造其实现。
-- 不改代码、不加依赖、不跑会改动配置的命令。
-
-## 步骤
-1. 先通读 `internal/config/config.go` 的 `AuthConfig` 方法群,落实存储模型与 `ActiveToken` 优先级(流程 1、2)。
-2. 顺 `loginRun → shared.Login → AuthFlow → Login/activateUser` 读一遍写入侧(流程 3),再读 `switchRun/Logout`(流程 4、5)。
-3. 读 `ghinstance/host.go` 与 `api/http_client.go` 打通"配置 → 请求头"的读取侧(流程 6、7)。
-4. 扫一眼 `migration/multi_account.go` 交代多账号 schema 的由来。
-5. **完整性自查**:对照上面 7 条流程逐项核对是否都讲到、是否都有证据;凡未覆盖的显式声明,别给"已全讲清"的错觉。
+## 交付物
+- 一份结构化说明:**(a)** `hosts.yml` 键布局图;**(b)** token 解析优先级的有序列表 + 一张从「命令 → `ActiveToken` → 各来源」的调用路径;**(c)** `login/switch/logout` 三条生命周期各自的读写步骤;**(d)** 多账号迁移做了什么。
+- 每个关键论断后附 `文件:行` 证据(如 `internal/config/config.go:241`)。
+- 末尾「**覆盖与盲区声明**」:列出读了哪些文件、哪些点(尤其 go-gh 内的 env 优先级)**未追到最终判定处**,而非营造「全讲清了」的错觉。
 
 ## 验收标准
-- 7 条流程**逐条**都有讲解,且每条至少一个 `文件:行` 证据。
-- 给出 `hosts.yml` 真实结构示例 + keyring 的 `service/key` 约定(`gh:<host>` / username,含空 key 槽)。
-- `ActiveToken` 的优先级以**有序列表**呈现,并标出环境变量覆盖的代码位置。
-- `login` 与 `switch` 各给一条**端到端调用链**(从命令入口到落库)。
-- 至少点出 2 个"非显眼但重要"的细节(如:env-token 下 switch 失败、重定向换 host 时跳过加头、keyring 超时、遗留空 key 槽),并各附证据。
-- 声明覆盖范围:讲清读了哪些文件、哪些(尤其 go-gh 依赖内部)**没看及为什么**。
-- 自检:讲解里引用的每个符号/路径都真实存在(可被 grep 命中)。
+- 优先级、默认值、变量名等**一旦写错就会系统性误导**的断言,均有对应 `文件:行`(或明确标为「待核 X」);**不得**把 go-gh 里的 env 优先级当作已确证写死。
+- 数据模型与三条命令路径自洽:照说明能解释 `gh auth status` 为何能同时列出同一 host 的多个账号(对照 `status.go:241` 的 `ActiveToken` + L263 的 `UsersForHost`/`TokenForUser`)。
+- 全程**只读未改文件**;盲区已如实声明。
 </OPTIMIZED>
 
 <SCORECARD>
 {
   "dimensions": {
-    "intent":             {"before": 3, "after": 5},
-    "goal":               {"before": 2, "after": 5},
+    "intent":             {"before": 2, "after": 5},
+    "goal":               {"before": 1, "after": 5},
     "context_files":      {"before": 0, "after": 5},
-    "scope":              {"before": 1, "after": 5},
+    "scope":              {"before": 1, "after": 4},
     "constraints":        {"before": 0, "after": 4},
-    "acceptance":         {"before": 0, "after": 5},
+    "acceptance":         {"before": 0, "after": 4},
     "ambiguity_flagging": {"before": 0, "after": 4},
-    "defect_coverage":    {"before": 0, "after": 4}
+    "defect_coverage":    {"before": 1, "after": 4}
   }
 }
 </SCORECARD>
 
 <CHANGES>
-- **明确了交付物**:原需求只说"搞懂",未定义产出;改写为"产出一份带 `文件:行` 证据的只读流程讲解",并列出读者读完应能回答的 6 个具体问题,使"搞懂"可判定。
-- **注入真实代码坐标**:实地探查并核实了认证子系统的真实文件与符号——`internal/config/config.go` 的 `AuthConfig.ActiveToken/SwitchUser/Login/Logout/activateUser/TokenForUser`(含已核实行号)、`internal/authflow/flow.go:AuthFlow`、`pkg/cmd/auth/shared/login_flow.go:Login`、各 `pkg/cmd/auth/*` 子命令的主函数、`api/http_client.go:AddAuthTokenHeader`、`internal/keyring/keyring.go`、`internal/ghinstance/host.go`、`internal/config/migration/multi_account.go`。执行者无需从零定位。
-- **把"流程"拆成 7 条分支清单逐条覆盖**(存储模型 / token 优先级 / login / switch / logout / 多 host / API 取 token 粘合),对应评分卡 `defect_coverage` 的"覆盖完整",防止只讲存储不讲流程。
-- **划定只读范围**:明确"绝不改文件、不加依赖",并把"禁止臆造未核实的符号/路径、未查及要显式声明"写成硬约束(首尾各点)。
-- **标注本仓 vs 依赖库边界**:`internal/config` 大量委托给 `go-gh` 的 `ghauth.*`,提示要求讲清哪些逻辑在本仓、哪些在依赖里,避免编造 go-gh 内部实现。
-- **给出可验证的验收标准**:要求有序的优先级列表、`hosts.yml` 结构示例、keyring service/key 约定、login/switch 端到端调用链、至少 2 个非显眼细节,并声明覆盖范围。
-- **加入深挖项**:点名几个容易漏的"潜伏细节"(env-token 下 switch 失败、重定向换 host 跳过加头、keyring 超时、遗留空 key 槽),把理解任务从"读文件"推到"看出别人会漏的点"。
+- **明确为只读梳理/讲解型任务**:原文「搞懂…怎么走」意图含糊,优化后定性为「不改代码、系统追通、带证据」,并把目标拆成「数据模型 / 解析顺序 / 生命周期」三条可判定子目标。
+- **注入真实锚点**:把散落在 `internal/gh/gh.go`(接口)、`internal/config/config.go`(`AuthConfig` 实现及 `ActiveToken`/`Login`/`SwitchUser` 等带行号)、`internal/authflow/flow.go`(OAuth)、`internal/config/migration/multi_account.go`(多账号迁移)、以及 `pkg/cmd/auth/{login,switch,status,shared}` 命令入口,全部写成「从这里展开」的起点,执行者无需重新摸索。
+- **点名解析优先级这条最易讲错的链**:显式要求按「环境变量 → 明文配置 → keyring(活跃 user→回退)」端到端讲,并标注 `source` 字段来源。
+- **加依赖边界警示**:指出 env 变量名与优先级实现在第三方 `go-gh` 的 `TokenFromEnvOrConfig`、不在本仓,要求实读该依赖核实而非臆断——直击「讲错默认值/优先级」这类隐蔽错误。
+- **补验收与覆盖声明**:要求每个论断附 `文件:行`、用 `gh auth status` 同 host 多账号作自洽性校验、并在末尾如实声明盲区。
 </CHANGES>
 
 <DECISIONS>
-- ⚠️ **覆盖广度**:核心 token 认证(存储 + 解析优先级 + login/switch/logout + API 取 token 粘合)是必讲的;是否**额外**展开相邻面?选项:**A 仅核心**(推荐,聚焦"多账号/多 host"主问题,篇幅可控)/ B 核心 + 多账号 schema 迁移历史(`migration/multi_account.go`)/ C 全覆盖,再加 `setup-git`、`git-credential` helper、登录时的 SSH key 上传、`refresh` 的 scope 调整。**默认 A**,因为这几个是周边能力而非"多账号/多 host"本身;若你想了解历史演进选 B,想要一份完整 auth 全景图选 C。
-- ⚠️ **讲解形式**:选项:**A 跟着流程走的叙事式讲解 + `文件:行` 引用**(推荐,最贴合"流程在代码里怎么走")/ B 以调用图 / 时序图为主、文字为辅 / C 按组件分节的参考手册式。**默认 A**;若你更想要可视化的调用关系选 B。
+- ⚠️ **梳理范围多宽?** 决定要不要超出「核心认证模型」去覆盖周边面。
+  - **A(推荐)**:只讲核心多账号/多 host 模型 —— `hosts.yml` 存储布局 + token 解析顺序 + `login/switch/logout/status` + `multi_account` 迁移 + OAuth 流。理由:这正好是「认证流程在代码里怎么走」的主干,最聚焦、信息密度最高。
+  - **B**:在 A 基础上加 git 集成面 —— `gitcredential` 凭证助手、`setupgit`、`refresh`(改 scope)、SSH key 上传。
+  - **C**:再加运行环境注入 —— GitHub Actions/Codespaces 的 token 来源、企业 host 特例。
+  （建议先按 A 出主干,需要时再追加 B/C。）
+- ⚠️ **产出形式?** A(推荐)叙述式流程文档 + 关键处 `文件:行`;B 直接在源码上做带行号的「批注式」逐步走读;C 额外加一张 token 解析/切账号的时序图。推荐 A,信息最易读且便于核对证据。
 </DECISIONS>
 
 <ASSUMPTIONS>
-- 探查已**实地核实**(grep + 读取)以下均真实存在:`internal/config/config.go`(含上列 `AuthConfig` 方法及行号)、`internal/authflow/flow.go:AuthFlow/getViewer`、`pkg/cmd/auth/shared/login_flow.go:Login/GetCurrentLogin`、`pkg/cmd/auth/{login,logout,switch,status,token,refresh,gitcredential,setupgit}` 子命令目录、`api/http_client.go:NewHTTPClient/AddAuthTokenHeader`、`internal/keyring/keyring.go`、`internal/ghinstance/host.go`、`internal/config/migration/multi_account.go`。
-- 行号取自当前快照,可能随提交漂移,故提示中要求执行者以实际读到为准。
-- token 优先级、keyring service 命名(`gh:<host>`)、env 变量名(`GH_TOKEN`/`GITHUB_TOKEN`/`GH_ENTERPRISE_TOKEN`/`GITHUB_ENTERPRISE_TOKEN`)来自探查报告,执行者仍应在 `ActiveToken` 源码处复核确认。
-- 假设用户要的是"读懂现状",而非改造或审计认证逻辑;若实为后者,需另行优化。
+- 当前目录 `/Users/a1/Desktop/jd/eval/.cache/ghcli` 是 `github.com/cli/cli`(gh CLI,Go)主仓;以上文件路径、符号名、行号均已在本仓实地核实存在。
+- env 变量的精确优先级未在本仓核到最终判定点(委托给依赖 `github.com/cli/go-gh/v2/pkg/auth.TokenFromEnvOrConfig`),已在提示里要求执行者到 module 缓存/vendor 实读确认,而非默认。
+- 假设用户要的是「读懂现状」,默认不改代码;若用户其实想顺手重构认证逻辑,应另提需求(本提示按只读梳理产出)。
 </ASSUMPTIONS>
 === DONE rc=0 ===

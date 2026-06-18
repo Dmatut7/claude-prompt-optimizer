@@ -1,92 +1,85 @@
-Warning: no stdin data received in 3s, proceeding without it. If piping from a slow command, redirect stdin explicitly: < /dev/null to skip, or wait longer.
 <OPTIMIZED>
-# 任务:诊断 ripgrep 在大仓库下的性能/内存问题(先测量、先定位,再决定是否改代码)
+# 任务:诊断并优化 ripgrep(v15.1.0)在大仓库中的搜索性能/内存,**先测量定位、再决定改不改、改哪里**
 
-## 背景与前提纠正(重要,先读)
-你的原始判断是"ripgrep 把所有文件读进内存再搜,所以慢/费内存"。**在当前代码库里核实后,这个前提对默认路径并不成立**,直接据此"改成流式"基本是改一个**已经是流式**的东西。证据(真实文件:行):
-- 默认读取走 `crates/searcher/src/searcher/mod.rs:759-764` 的 `search_reader` → `ReadByLine`(`crates/searcher/src/searcher/glue.rs:11`),底层是 `crates/searcher/src/line_buffer.rs` 的 **64KB 滚动缓冲增量读取**(`DEFAULT_BUFFER_CAPACITY = 64KB`,`LineBuffer::roll()`)。**不会把整文件读进堆**。
-- 唯一"整文件进堆"的分支是**多行搜索**(`-U`/`--multiline`):`mod.rs:696-709 / 727-765` 的 `fill_multi_line_buffer_from_{file,reader}` → `MultiLine`。**只有开了多行才发生**。
-- 内存映射 `crates/searcher/src/searcher/mmap.rs`:**默认是 `Never`**(`MmapChoice::default()`,行 21-25),macOS 上完全禁用(行 73-76);且 mmap 也不是"读进堆",是映射。
-
-**因此本任务的真实目标不是"改成流式",而是:找出大仓库下慢/费内存的真实原因,用数据证明,再做有针对性的最小改动。** 严禁基于上面已被推翻的假设去重写核心读路径。
+## 背景更正(动手前必读 —— 你的前提需要先被验证)
+我原以为"ripgrep 把所有文件读进内存再搜,所以慢/费内存"。但本仓代码显示**这个前提基本不成立**,请先核对再行动,**不要照字面"改成流式读取"**:
+- ripgrep **已经是流式读取**:`crates/searcher/src/line_buffer.rs` 里的 `LineBufferReader` / `LineBuffer` 用一个**默认 64 KB 的滚动缓冲区**(`DEFAULT_BUFFER_CAPACITY = 64 * 1<<10`),通过 `fill()` / `roll()` 边读边搜;驱动逻辑在 `crates/searcher/src/searcher/glue.rs` 的 `ReadByLine::run`(`while self.fill()?` 循环 + `core.roll(...)`)。普通单行搜索**不会**把整个文件读进堆内存。
+- **唯一**真正"整文件进堆"的路径是**多行模式**(`-U`/`--multiline`):`crates/searcher/src/searcher/mod.rs` 的 `fill_multi_line_buffer_from_file`(~940 行)/ `fill_multi_line_buffer_from_reader`(~975 行)会 `read_to_end` 整个文件——这是多行正则的固有需求,不是 bug。
+- **内存映射(mmap)**:`crates/searcher/src/searcher/mmap.rs` 的 `MmapChoice`(`Auto`/`Never`,searcher 层默认 `Never`,见 ~22 行),CLI 层默认 `MmapMode::Auto`(`crates/core/flags/defs.rs` ~4060 行,`--mmap`/`--no-mmap`)。mmap 是**虚拟内存映射、由 OS 按页惰性加载**,并不等于"把文件读进堆";`search_file_maybe_path`(mod.rs ~678 行)在 mmap 与 reader 之间选择。
+- 大仓库里的耗时通常主导于**并行目录遍历 + .gitignore 匹配 + 每文件正则**,而非"读文件进内存":并行 walk 在 `crates/ignore`(`WalkParallel`),FAQ.md:157 也说明"默认用并行来加速"。
 
 ## 目标
-1. **复现并量化**用户场景下的"慢/费内存",得到可对比的基准数字(时间、峰值内存)。
-2. **定位真实瓶颈**(用 profiling / 日志佐证,而非猜),候选面:目录遍历、`.gitignore`/glob 匹配、正则引擎、每文件开销、线程并行度、输出/排序、是否误触多行整文件加载、mmap 关闭、编码转码等。
-3. **只在证据指向某处时**才提出并实现最小化、可回归验证的改动;否则产出"诊断 + 建议"报告(本任务允许以"先不改代码"结束)。
+在**不回退现有性能、不破坏正确性**的前提下,**用测量数据定位** ripgrep 在大仓库搜索时的真实瓶颈(CPU 时间 / 峰值内存 / 遍历 vs 搜索占比),据此给出**有数据支撑**的优化方案;能确证有收益再改,确证无收益(或前提不成立)则如实报告并停手。**这是一次"先诊断、再决定"的任务,不是无条件重写。**
 
 ## 范围
-**先排查的真实位置(按大仓库最可能的瓶颈排序):**
-- 目录遍历与忽略规则:`crates/ignore/src/walk.rs`(`WalkParallel` / `build_parallel`,行 620-630、1314+)——大仓库下成本常在"走目录 + 匹配 ignore",而非读文件内容。
-- 并行度:`crates/core/main.rs:87-89`(`args.threads()==1` 时走单线程 `search`/`files`,否则并行);单线程工作器在 `crates/core/search.rs`。确认用户是否被限成单线程(`-j1`、管道、`--sort` 等会强制单线程)。
-- 搜索引擎与策略选择:`crates/searcher/src/searcher/mod.rs`(`search_file_maybe_path` 行 678-714)、`glue.rs`、`line_buffer.rs`。
-- mmap 开关与缓冲:`crates/searcher/src/searcher/mmap.rs`,以及 CLI 标志 `--mmap`/`--no-mmap`/`-j`/`--threads`(`crates/core/flags/defs.rs`、`hiargs.rs`)。
+**先只读不改、做测量与定位**,聚焦以下真实文件/模块:
+- 流式读取与缓冲:`crates/searcher/src/line_buffer.rs`、`crates/searcher/src/searcher/glue.rs`(`ReadByLine` / `SliceByLine` / `MultiLine`)。
+- 策略选择与多行整读:`crates/searcher/src/searcher/mod.rs`(`search_path` / `search_file` / `search_reader` / `search_slice` / `search_file_maybe_path` / `fill_multi_line_buffer_*`)。
+- mmap 决策:`crates/searcher/src/searcher/mmap.rs`、CLI 开关 `crates/core/flags/defs.rs`(`--mmap`/`--no-mmap`)。
+- 大仓库主导项:`crates/ignore`(`WalkParallel` 并行遍历、ignore 匹配)、`crates/core`(顶层搜索调度、线程数)。
 
-**绝不改(护栏 —— 这是被所有搜索共享的核心引擎,爆炸半径极大):**
-- 不要在没有 profiling 证据的情况下重写 `line_buffer.rs` / `glue.rs` 的核心读循环或改默认缓冲语义。
-- 不要顺手开启 mmap 为默认、不要顺手改并行/排序默认行为、不要重构无关代码。
-- 改动若触及 `searcher` 的读路径,必须保证不破坏:二进制检测、编码转码(transcode)、上下文窗口(`-A/-B/-C`)、多行、行号/计数、`--heap-limit`。
-
-## 约束
-- Rust 项目,沿用现有风格与错误处理;**不新增第三方依赖**(确需则停下来,在 `<DECISIONS>` 列出待批,核验包真实存在并钉版本)。
-- 用到的每个符号/标志先在仓内或依赖中确认存在,不臆造。
-- 最小改动、可回退;任何"配置级优化"(调缓冲、开 mmap、改并行)优先于"改核心代码"。
-- 关键约束(首尾各点一遍):**先测量、先定位,再改;核心读路径已是流式,非有数据支撑不得重写。**
+**绝不擅自改动**(除非测量证明是瓶颈、且经我确认):
+- 不要缩小 / 改写 `DEFAULT_BUFFER_CAPACITY` 或 `LineBuffer` 的滚动逻辑去"更流式"——它已是流式。
+- 不要默认关闭或移除 mmap(`--mmap` Auto)——多数场景 mmap 更快(见 GUIDE.md ~778:关掉 mmap 会带来小幅性能回退)。
+- 不要改公共 API / `grep-*` 各 crate 的对外接口、CLI 标志语义、输出格式。
+- 不要引入新的第三方依赖(基准测试工具见下,优先用仓内既有的 `benchsuite`)。
 
 ## 步骤
-1. **复述理解**:先用上面 file:line 向用户/我复述"默认已是流式、唯一整文件加载是多行模式",确认我们对的是真实瓶颈而非伪命题。
-2. **复现**:用接近用户的真实场景跑(大仓库、相同查询/标志)。开 `RG_LOG`/`--debug`(代码里有 `log::trace!` 标记走了哪条策略:mmap / roll buffer / multiline)确认实际走的路径。
-3. **量化基准**:用仓库自带 `benchsuite/`(顶层目录)或 `hyperfine` 测时间;用 `/usr/bin/time -l`(macOS)或 `-v`(Linux)测峰值内存。记录"现状数字"。
-4. **定位**:perf/采样找热点;逐项判断瓶颈在遍历 / ignore 匹配 / 正则 / 并行度 / 输出 / 还是真有整文件加载。
-5. **结论分流**:
-   - 若瓶颈是配置/用法(如被迫单线程、未开 mmap、误用 `-U` 致整文件加载)→ 给出标志/用法建议 + 数据,通常**无需改代码**。
-   - 若确有代码层瓶颈 → 提出最小改动,先写计划再动手。
-6. **逐边界过**(若动代码):空文件/超大文件/超长行(触发 `BufferAllocation` 扩张)/二进制文件/非 UTF-8 编码/多行模式,各写"当前如何 vs 改后如何"。
+1. **复述理解**:先用一两句话复述上面"背景更正"的结论(ripgrep 已流式;唯一整读路径是多行模式;mmap≠堆读),确认你认同后再继续。
+2. **建立可复现的基准**:用一个**真实大仓库**(说明你用的是哪个、规模多大)做基准。优先用仓内 `benchsuite/`(见 `benchsuite/` 目录与脚本);若用 `hyperfine` 等外部工具,先确认其已安装,否则改用 `benchsuite` 或 `/usr/bin/time -l`(macOS)测峰值内存。给出**冷/热缓存**两组数据。
+3. **拆解耗时来源**:用 `--trace`(参见 FAQ.md:589 的 `grep_searcher` trace 输出)、`--stats`、以及单线程对照(`-j1`)区分"目录遍历/ignore 匹配""正则匹配""读文件 I/O"各自占比;测**峰值 RSS**,确认内存是否真的是问题、在何种调用下(多行?大文件?mmap?)。
+4. **定位真实瓶颈**:给出 `文件:行` 证据,说明大仓库慢/费内存的**实际**主因(预期更可能是遍历并行度 / ignore 匹配 / 正则,而非"读进内存")。
+5. **只对被数据证实的瓶颈提方案**:每个方案写清 改哪个文件、预期机制、风险、爆炸半径;对"多行模式整读大文件导致的峰值内存"这类**确有**的内存问题,可单独评估是否值得优化(如分块/上限),但需我拍板。
+6. **若证明前提不成立 / 无可证收益**:**如实报告并停手**,不要为了"完成字面任务"做无收益甚至有害的重写(例如把已流式的路径再"流式化"、或为省内存而关 mmap 拖慢搜索)。
 
-## 验收标准
-- 给出**改动前后对比的真实数字**(时间 + 峰值内存),并贴出测量命令与原始输出;无数据不算完成。
-- `cargo test`(尤其 `crates/searcher`、`crates/core` 的测试)全绿;贴真实输出。
-- `cargo build --release` 通过。
-- 若改了 `searcher` 读路径:补/跑回归用例覆盖 二进制检测 / 转码 / 上下文 / 多行 / 行计数,证明"没弄坏别的"。
-- 若结论是"无需改代码":产出一页诊断报告(瓶颈 + 证据 file:line/profile + 建议标志或后续方向),同样视为完成。
+## 约束
+- **不回退**:任何改动必须在第 2 步的基准上**不慢于**改前(report before/after)。
+- **正确性优先**:保持现有搜索语义、行边界处理、二进制检测、编码处理不变;沿用本仓 Rust 风格与错误处理范式。
+- 遵循 `rustfmt.toml`;新增/改动逻辑配套单测,放在对应 crate 既有测试旁(参考 `line_buffer.rs` 内已有的 `buffer_*` 测试风格)。
+- 不引入新依赖;基准用 `benchsuite` 或系统自带工具。
 
-## 交回的相邻发现
-排查中发现的、用户没问但应知道的隐患(默认只记录不擅改)写进总结一并交还。
+## 验收标准(必须贴真实输出,不展示不算完成)
+- 给出**诊断报告**:大仓库搜索的耗时/内存拆解(并行遍历 vs 正则 vs I/O 占比、峰值 RSS),每个结论带 `文件:行` 与 trace/stats 证据。
+- 明确回答:**"读所有文件进内存"这个前提是否成立?** 成立的话指出确切代码路径与触发条件;不成立的话给出反证。
+- 若提出改动:跑 `cargo test`(至少 `crates/searcher`、`crates/ignore`)并贴输出;贴改动前后在**同一大仓库**上的基准数字(时间 + 峰值内存,冷/热各一组),证明**有净收益且无回退**。
+- 若结论是"无需改动":给出明确的"不改动"建议 + 支撑数据,并(可选)指出用户在自己场景下可用的现成手段(如 `-j` 调线程、`--no-mmap`/`--mmap`、`--mmap` 与大文件的取舍、`-U` 的内存代价)。
+
+## 完整性自查(出报告前)
+确认你覆盖了:单行 reader 路径、slice/mmap 路径、多行整读路径、并行遍历路径**四条**;凡未实测到的(如未在足够大的仓上跑、未测某条路径),显式写明"未测及 X / 需先补测 X,原因 Y",不要给"已全面诊断"的错觉。
 </OPTIMIZED>
 
 <SCORECARD>
 {
   "dimensions": {
-    "intent":             {"before": 2, "after": 5},
-    "goal":               {"before": 2, "after": 5},
+    "intent":             {"before": 1, "after": 5},
+    "goal":               {"before": 2, "after": 4},
     "context_files":      {"before": 0, "after": 5},
-    "scope":              {"before": 0, "after": 5},
-    "constraints":        {"before": 1, "after": 5},
+    "scope":              {"before": 1, "after": 5},
+    "constraints":        {"before": 0, "after": 5},
     "acceptance":         {"before": 0, "after": 5},
     "ambiguity_flagging": {"before": 0, "after": 5},
-    "defect_coverage":    {"before": 0, "after": 4}
+    "defect_coverage":    {"before": 1, "after": 5}
   }
 }
 </SCORECARD>
 
 <CHANGES>
-- **纠正了错误前提(最大改动)**:原需求假设"ripgrep 把所有文件读进内存"。实地核验后该假设对默认路径不成立——默认走 `ReadByLine` + 64KB 滚动缓冲(`line_buffer.rs`、`glue.rs:11`、`mod.rs:759-764`),已是流式;唯一整文件进堆是多行模式(`mod.rs:696-709`);mmap 默认关闭(`mmap.rs:21-25`)。据此把任务从"按错误诊断重写"改写为"先测量定位真实瓶颈"。
-- **区分字面 vs 真实目的**:字面"改成流式"≈ 改一个已是流式的东西;真实目的是"大仓库下更快/更省内存"。优化稿以真实目的为准。
-- **注入真实文件与符号**:搜索引擎(`searcher` 三处)、并行遍历(`ignore/src/walk.rs` `WalkParallel`)、并行/单线程分流(`core/main.rs:87-89`)、mmap 与标志(`mmap.rs`、`core/flags/defs.rs`),让执行者一上来站在正确位置,并按"大仓库最可能瓶颈"排序(遍历/ignore 匹配往往比读内容更贵)。
-- **加了风险护栏**:`searcher` 是所有搜索共享的核心引擎,明确"无 profiling 证据不得重写读路径",并列出改动易破坏的不变量(二进制检测/转码/上下文/多行/行计数/heap-limit)。
-- **补全可执行验收**:要求改动前后真实时间+峰值内存数字(给出 `benchsuite/`、`hyperfine`、`time -l/-v` 真实手段)、`cargo test`/`cargo build --release` 真实输出,并允许"无需改代码"作为合法结束。
-- **补歧义/拍板项**:真实工作负载、目标(省内存 vs 提速,二者会冲突)、是否接受配置级优化(开 mmap/调缓冲)优先于改代码。
+- **纠正了错误前提(最关键)**:实地核验后发现 ripgrep **已经是流式读取**——`crates/searcher/src/line_buffer.rs` 用默认 64 KB 滚动缓冲(`DEFAULT_BUFFER_CAPACITY`、`fill()`/`roll()`),由 `glue.rs::ReadByLine` 驱动。原需求"它把所有文件读进内存、改成流式"基本不成立,故把任务从"盲目重写"改为"**先测量定位、再决定改不改**",避免做无收益甚至有害(如为省内存关掉 mmap 反而变慢)的改动。
+- **指出唯一的真·整读路径**:只有多行模式(`-U`)会 `read_to_end` 整文件(`mod.rs:940/975`),且这是多行正则的固有需求;mmap(`mmap.rs`,CLI 默认 `Auto`)是虚拟内存映射、非堆读。把这些都标了真实 `文件:行`,执行者无需再找。
+- **重定真实瓶颈方向**:补充大仓库性能实际主导于并行目录遍历 + ignore 匹配 + 每文件正则(`crates/ignore::WalkParallel`,FAQ.md:157),要求用 `--trace`/`--stats`/`-j1` 拆解占比,而非假定是"读内存"。
+- **加了硬范围围栏**:明确"绝不改"清单(别动滚动缓冲、别关 mmap、别动公共 API、不加新依赖),防止顺手改坏已正确的部分。
+- **可执行的验收**:要求用仓内 `benchsuite`(或确认已装的工具/系统 `time -l`)在真实大仓上给冷热缓存的时间+峰值内存 before/after,并跑 `cargo test`,不贴输出不算完成;允许"诊断后建议不改动"作为合法结论。
+- **加了完整性自查**:强制覆盖四条读取路径并显式声明未测项,直击"大库漏细节"。
 </CHANGES>
 
 <DECISIONS>
-- ⚠️ **真实工作负载是什么?**(直接决定瓶颈在哪)请给:仓库规模/文件数、典型查询与标志、平台(macOS 默认禁 mmap)、是否用 `-U/--multiline`、是否已加 `--mmap`、是否被迫单线程(`-j1`/管道/`--sort`)。选项:**A. 提供以上信息后再定方向(推荐,默认)** / B. 用 ripgrep 自身或 Linux 内核源码树作为通用大仓库基准来跑。理由:不给真实负载,任何"瓶颈结论"都是猜。
-- ⚠️ **首要目标是省内存还是提速?** 二者可能冲突(开 mmap、调大缓冲常提速但增内存;限内存可能变慢)。选项:A. 提速优先 / B. 省内存优先 / **C. 先出诊断报告再权衡(推荐,默认)**。理由:在拿到瓶颈数据前过早锁定单一目标会误导改动方向。
-- ⚠️ **允许的改动层级?** A. 仅配置/用法层(调标志、文档化最佳用法,**不改核心代码**)(推荐默认,风险最低) / B. 允许在有 profiling 证据时改 `searcher`/`ignore` 代码 / C. 坚持按原始"重写流式读取"做(**不推荐**:核心读路径已是流式,属误诊)。理由:核心引擎爆炸半径大,先用低风险手段拿收益。
+- ⚠️ **真实目标是"更快"还是"更省内存"?二者权衡如何取?** A) 主要追求**大仓库搜索更快**(推荐默认:则核心在遍历并行度/正则,mmap 保留,先 profile 再说);B) 主要追求**降低峰值内存**(那要看你是否在用 `-U` 多行 / 超大文件,可能需关 mmap 或对多行整读设上限——但通常以牺牲速度为代价);C) 二者都要、按数据取平衡。**推荐 A**,因为代码显示常规搜索内存已很省,"慢"更可能来自别处;选 B/C 请说明触发场景。
+- ⚠️ **你是否有一个具体可复现的"内存暴涨/特别慢"的真实案例?**(用了什么命令、仓库多大、是否 `-U`/`-z`/大文件、峰值内存多少。)A) 有,我提供 → 直接以它为基准复现定位(推荐,最高效);B) 没有,凭体感 → 那么第一步就是先建基准、用数据确认问题是否真实存在,再决定是否动手。**推荐 A**;若 B,接受"诊断后可能结论是无需改代码"。
 </DECISIONS>
 
 <ASSUMPTIONS>
-- 已实地确认(file:line 见正文):默认读取已是 64KB 滚动缓冲的增量/流式(`line_buffer.rs`、`glue.rs:11`、`mod.rs:759-764`);整文件进堆仅多行模式(`mod.rs:696-709`、`fill_multi_line_buffer_*` 行 940+);mmap 默认 `Never` 且 macOS 禁用(`mmap.rs:21-25,73-76`);并行遍历在 `ignore/src/walk.rs` 的 `WalkParallel`;单/多线程分流在 `core/main.rs:87-89`。
-- 顶层存在 `benchsuite/` 目录可用于基准;未逐一核验其当前是否开箱即跑,故验收里也给了 `hyperfine` + `time` 作为后备测量手段——执行者需先确认所选工具可用再用作验收。
-- 未深入 profiling 实际热点(本优化阶段不执行任务),"大仓库瓶颈常在遍历/ignore 匹配"是基于架构的合理预判,需由执行者用数据证实或推翻。
+- 已核实(均为真实代码):ripgrep v15.1.0;流式滚动缓冲 `crates/searcher/src/line_buffer.rs`(64 KB 默认)+ `glue.rs::ReadByLine`;多行整读 `crates/searcher/src/searcher/mod.rs:940/975`(`read_to_end`);mmap `crates/searcher/src/searcher/mmap.rs`(`MmapChoice` Auto/Never)与 CLI `--mmap`/`--no-mmap`(`crates/core/flags/defs.rs:~4060`);并行遍历在 `crates/ignore`(`WalkParallel`);仓内含 `benchsuite/` 基准套件。
+- 未实测(留给执行者)**具体大仓库上的实际耗时/内存占比**——我只做了静态代码核验,未运行基准;故优化稿要求执行者先建基准用数据定位,而非据我的判断直接改。
+- 假设可使用仓内 `benchsuite`;`hyperfine` 等外部工具是否已安装未确认,故验收里给了"先确认,否则改用 `benchsuite`/系统 `time -l`"的退路。
 </ASSUMPTIONS>
 === DONE rc=0 ===
