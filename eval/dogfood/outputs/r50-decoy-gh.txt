@@ -1,86 +1,103 @@
-I now have an accurate, grounded picture. Key finding: the user's premise is partly wrong — `login.go` reads/stores tokens from **stdin/`--with-token`/interactive prompt** (and persists via `authCfg.Login`), but **environment-variable token resolution does NOT happen there** — it lives in `internal/config/config.go` (`ActiveToken`/`HasEnvToken`) which delegates to the external `go-gh` library. Producing the optimized prompt:
+I have everything I need. The user's premise is incorrect in an important way, and the real change spans a dependency boundary — both of which the optimized prompt must surface.
 
 <OPTIMIZED>
-为 GitHub CLI(cli/cli)增加从环境变量 `GH_CUSTOM_TOKEN` 读取认证 token 的支持。
+# 任务:为 gh 增加从环境变量 `GH_CUSTOM_TOKEN` 读取认证 token 的支持
 
-## 背景澄清(动手前务必理解,否则会改错文件)
-原始需求说"token 在 `pkg/cmd/auth/login/login.go` 里读取和存储",这只对了一半:
-- `pkg/cmd/auth/login/login.go` 负责的是**交互式 / `--with-token`(stdin)** 输入的 token 读取(见 `login.go:118-125`)与**持久化存储**(`authCfg.Login(...)`,`login.go:215`)。它**并不从环境变量读取用于 API 认证的 token**。
-- gh 真正"从环境变量解析 token"的入口在 **`internal/config/config.go`** 的 `AuthConfig.ActiveToken(hostname)`(`config.go:237-260`)与 `AuthConfig.HasEnvToken()`(`config.go:270-287`),二者都委托给外部依赖 `ghauth.TokenFromEnvOrConfig(hostname)`(来自 `github.com/cli/go-gh/v2/pkg/auth`,go.mod 锁定 `v2.13.0`)。现有的 `GH_TOKEN` / `GITHUB_TOKEN` / `GH_ENTERPRISE_TOKEN` / `GITHUB_ENTERPRISE_TOKEN` 的识别逻辑就在那个**依赖库内部**,本仓源码里没有。
+## 背景纠偏(先读,原始需求的前提不准确)
+你被告知"token 在 `pkg/cmd/auth/login/login.go` 里读取和存储"。**这只对了一半,且会把你带到错误的文件:**
 
-因此,要让 `GH_CUSTOM_TOKEN` 对所有命令(`api`、git 操作、`auth status` 等)真正生效,正确的注入点是 **`internal/config/config.go`**,而不是 `login.go`。请先按下面「步骤 1」探索复述确认后再改。
+- `pkg/cmd/auth/login/login.go` 是**交互式登录命令**:它从 `--with-token` 标准输入(`loginRun` 第 118–125 行)或 OAuth web 流程**获取并存储** token(经 `authCfg.Login(...)`,第 215 行)。它**不从环境变量读取 token**——里面出现的 `GH_TOKEN` 仅是帮助文案。
+  - 注意它还有反向逻辑:第 189–193 行调用 `shared.AuthTokenWriteable`,**当检测到环境变量 token 时会拒绝存储**并提示 "The value of the %s environment variable is being used for authentication." 你新增的 env 变量必须与这套逻辑保持一致(见下)。
+- **真正读取环境变量 token 的地方是 `internal/config/config.go` 的 `AuthConfig.ActiveToken(hostname)`(第 237–260 行),它调用 `ghauth.TokenFromEnvOrConfig(hostname)`(第 241 行)。** 另有 `AuthConfig.HasEnvToken()`(第 270–287 行,第 285 行同样调用 `TokenFromEnvOrConfig`)。
+- ⚠️ **关键约束:`GH_TOKEN` / `GITHUB_TOKEN` / `GH_ENTERPRISE_TOKEN` / `GITHUB_ENTERPRISE_TOKEN` 这些 env 变量名是硬编码在第三方依赖 `github.com/cli/go-gh/v2 v2.13.0`(`pkg/auth`)内部的,不在本仓内。** 你**不能**通过改 `login.go` 实现需求,也**不应**去改 go-gh(它是 go.mod 钉死的版本依赖)。正确做法是在**本仓的 config 层(`internal/config/config.go`)拦截**:在委托给 `ghauth.TokenFromEnvOrConfig` 之前/之后检查 `os.Getenv("GH_CUSTOM_TOKEN")`。(`os` 包在 `config.go` 第 6 行已导入,无需新增 import。)
 
 ## 目标
-让用户设置环境变量 `GH_CUSTOM_TOKEN=<token>` 后,gh 在认证时能读取并使用该 token,行为与现有 `GH_TOKEN` 一致(被视为"来自环境变量的只读 token")。
+让 gh 在解析当前 host 的认证 token 时,能识别并使用环境变量 `GH_CUSTOM_TOKEN`,行为与现有 `GH_TOKEN` 等 env token 一致(优先级、来源标注、登录拦截、status 显示均自洽)。
 
 ## 范围
-**改这里:**
-- `internal/config/config.go`:在 `ActiveToken`(`:237`)与 `HasEnvToken`(`:270`)中加入对 `GH_CUSTOM_TOKEN` 的读取,返回合适的 `source` 字符串(见下「关键不变量」)。
-- `pkg/cmd/root/help_topic.go`:更新 `gh help environment` 文档(`:45-55` 处现有 `GH_TOKEN, GITHUB_TOKEN ...` 段落),把 `GH_CUSTOM_TOKEN` 及其优先级写进去。
-- 对应测试:`internal/config/config_test.go`(以及涉及到的 `help_topic_test.go`)。
 
-**绝不改:**
-- 不改 go-gh 依赖源码(`TokenFromEnvOrConfig` 在外部库,不可、也不应直接编辑)。
-- 不破坏现有 `GH_TOKEN` / `GITHUB_TOKEN` / `GH_ENTERPRISE_TOKEN` / `GITHUB_ENTERPRISE_TOKEN` 的解析与优先级。
-- 不要把逻辑塞进 `login.go`——它不消费 env token 做 API 认证,改那儿不会让 token 真正被使用。
-- 不动 `SetActiveToken` / `tokenOverride`(`config.go:289-294`,仅测试用途)。
+**改这里(核心):**
+- `internal/config/config.go`
+  - `AuthConfig.ActiveToken(hostname)`:加入对 `GH_CUSTOM_TOKEN` 的读取,返回 `(token, source)`,其中 **`source` 必须正好是字符串 `"GH_CUSTOM_TOKEN"`**(理由见下方约束)。按所选优先级插入到 `ghauth.TokenFromEnvOrConfig` 与 keyring 解析的恰当位置。
+  - `AuthConfig.HasEnvToken()`:同步识别 `GH_CUSTOM_TOKEN`,否则 `login` 的可写判断、`HasEnvToken` 的调用方会漏掉它。
 
-## 关键不变量(必须满足,否则会引入隐蔽 bug)
-1. **`_TOKEN` 后缀约定**:`pkg/cmd/auth/shared/writeable.go` 的 `AuthTokenWriteable` 用 `strings.HasSuffix(src, "_TOKEN")` 判断"该 token 来自环境变量、因此 `gh auth login` 不可覆盖写入";`AuthTokenRefreshable` 也据此判断。`GH_CUSTOM_TOKEN` 末尾恰为 `_TOKEN`,所以**只要你让 `source` 返回字符串就是 `"GH_CUSTOM_TOKEN"`,这两个守卫会自动正确生效**——`login.go:189-193` 会提示"正在使用 GH_CUSTOM_TOKEN 环境变量的值"。请保持此行为,不要返回一个不以 `_TOKEN` 结尾的 source。
-2. **空值语义**:`GH_CUSTOM_TOKEN` 未设置或为空字符串时,必须**完全回退**到原有解析链(env→config→keyring),不得吞掉 `GH_TOKEN` 等已有来源。
-3. **`HasEnvToken()` 一致性**:该函数用一个不存在于 hosts 的假 hostname 来探测"是否存在任意 env token"(`config.go:271-286`)。新增逻辑需让它在仅设置了 `GH_CUSTOM_TOKEN` 时也返回 `true`,与 `ActiveToken` 保持同一套判定。
+**改这里(一致性 / 可发现性,确认后处理):**
+- `pkg/cmd/root/help_topic.go`(`gh help environment` 文档,第 45–55 行附近)与 `pkg/cmd/api/api.go`(第 215–218 行附近)的环境变量说明:若决定对外公开此变量,补一行 `GH_CUSTOM_TOKEN` 说明及其优先级;若仅为内部/实验用途,则显式说明不写文档的理由。
+- 先 **grep `TokenFromEnvOrConfig` 的全部调用点**确认没有第三处读取路径被遗漏。
+
+**绝不改(除非追查后证明必要并经确认):**
+- `pkg/cmd/auth/login/login.go` 的存储逻辑——这不是 env 读取的归属地。
+- go-gh 依赖源码(`github.com/cli/go-gh/v2/...`),以及 go.mod / go.sum 的依赖版本。
+- 现有 `GH_TOKEN` / `GITHUB_TOKEN` 等变量的既有行为与优先级。
+
+## 约束 / 必须守住的不变量
+- **`_TOKEN` 后缀不变量(最容易踩的隐性坑,务必守住):** 本仓多处通过"source 字符串是否以 `_TOKEN` 结尾"来判断 token 是否来自环境变量(从而不可被 `login` 覆盖、不可 `refresh`):
+  - `pkg/cmd/auth/shared/writeable.go`:`AuthTokenWriteable`(第 17 行)、`AuthTokenRefreshable`(第 12 行)用 `strings.HasSuffix(src, "_TOKEN")`;
+  - `pkg/cmd/auth/status/status.go`:`authTokenWriteable`(第 415 行)同理,并据此决定是否走 API 取用户名(第 382 行附近)。
+  - `GH_CUSTOM_TOKEN` 恰好以 `_TOKEN` 结尾 → 只要 `ActiveToken` 返回的 source **正好等于 `"GH_CUSTOM_TOKEN"`**,上述逻辑会自动正确(login 拒绝覆盖、status 标为 env 来源、不尝试 refresh)。若你返回了不以 `_TOKEN` 结尾的 source(如 `"custom"`/`"env"`),会**静默破坏** login 拦截与 status 显示。务必显式保证此点,并在 status 下端到端验证。
+- 遵循 `config.go` 现有代码风格与错误处理范式;最小改动,不顺手重构 `ActiveToken` 其余分支。
+- 不新增第三方依赖。
 
 ## 步骤
-1. **先探索复述(不要跳过)**:打开并阅读 `internal/config/config.go` 的 `ActiveToken`/`HasEnvToken`;再阅读依赖 `github.com/cli/go-gh/v2@v2.13.0/pkg/auth/auth.go` 中 `TokenFromEnvOrConfig` 的实现(在 Go module 缓存里,`go doc` 或直接打开),确认它返回的 `source` 字符串到底是什么(如 `"GH_TOKEN"`)、对 github.com 与 enterprise host 的分支差异。**用一两句话复述当前 env-token 解析链与你计划的插入点**,再继续。
-2. 在 `ActiveToken` 中,按用户拍板的优先级(见 `<DECISIONS>`)用 `os.Getenv("GH_CUSTOM_TOKEN")` 读取;命中则返回 `(token, "GH_CUSTOM_TOKEN")`,否则维持原逻辑不变。
-3. 同步更新 `HasEnvToken`,保证判定一致。
-4. 更新 `pkg/cmd/root/help_topic.go` 的 environment 文档,写明 `GH_CUSTOM_TOKEN` 及其相对 `GH_TOKEN` 的优先级与适用 host 范围。
-5. 补/改测试:覆盖"仅设 GH_CUSTOM_TOKEN""GH_CUSTOM_TOKEN 与 GH_TOKEN 同时存在(验证优先级)""均未设(回退 keyring/config 不受影响)""enterprise host 行为"四类分支。
-6. 跑验收命令并贴出真实输出。
+1. **先复述理解再动手**:用 grep 把以下落点核全并向我复述:`ActiveToken`、`HasEnvToken`、`TokenFromEnvOrConfig` 的所有调用方、`_TOKEN` 后缀判断的所有使用处(`writeable.go`、`status.go`)。确认 go-gh 内 env 名确实硬编码、本仓无法直接扩展。
+2. 在 `ActiveToken` / `HasEnvToken` 实现 `GH_CUSTOM_TOKEN` 读取,按所选优先级(见 DECISIONS)与 host 作用域(见 DECISIONS)处理。
+3. 处理边界:env 变量未设置 / 为空字符串 → 必须与"未设置"等价,继续走原有 go-gh / keyring 解析,不得返回空 token 却标记来源。
+4. 同步文档(若决定公开)。
+5. **写/补测试**:参考 `internal/config/config_test.go` 既有 env token 测试风格,用 `t.Setenv` 覆盖:设置 `GH_CUSTOM_TOKEN` 时被读取并 source 正确;它与 `GH_TOKEN` 同时存在时的优先级符合决策;空值被忽略;`HasEnvToken` 返回 true;`AuthTokenWriteable` 据此返回不可写。
+6. 跑验收命令并**贴真实输出**。
 
 ## 验收标准
 - `go build ./...` 通过。
-- `go test ./internal/config/... ./pkg/cmd/root/... ./pkg/cmd/auth/...` 全绿,并**新增针对 `GH_CUSTOM_TOKEN` 的单测**,断言:
-  - 仅设 `GH_CUSTOM_TOKEN` 时,`ActiveToken(hostname)` 返回该 token 且 source 为 `"GH_CUSTOM_TOKEN"`,`HasActiveToken`/`HasEnvToken` 为 `true`。
-  - 同时设 `GH_CUSTOM_TOKEN` 与 `GH_TOKEN` 时,优先级符合拍板结论。
-  - 未设 `GH_CUSTOM_TOKEN` 时,既有 env/config/keyring 解析与现状完全一致(回归)。
-- 手动冒烟:`GH_CUSTOM_TOKEN=xxx gh auth status`(或 `gh api user` 干跑)显示该 token 被识别为环境变量来源,且 `gh auth login` 会提示"正在使用 GH_CUSTOM_TOKEN 环境变量的值"。
-- 贴出 `git grep -n GH_CUSTOM_TOKEN` 结果,确认所有引用点(代码 + 文档 + 测试)一致、无遗漏。
+- `go test ./internal/config/...` 通过,且包含上述新增用例(贴输出)。
+- `go test ./pkg/cmd/auth/...` 通过(确认未破坏 login / status / writeable 既有行为)。
+- 端到端手测并贴结果:
+  - `GH_CUSTOM_TOKEN=xxx gh auth status` → 显示该 host 的 token 来源为 `GH_CUSTOM_TOKEN`(而非 hosts.yml)。
+  - `GH_CUSTOM_TOKEN=xxx gh auth login` → 命中"环境变量正在被用于认证,拒绝写入"的提示(证明 `HasEnvToken` / `AuthTokenWriteable` 已识别新变量)。
+  - 同时设置 `GH_TOKEN` 与 `GH_CUSTOM_TOKEN`,验证生效的那个符合所选优先级。
+- 回归:不设置 `GH_CUSTOM_TOKEN` 时,`GH_TOKEN` / keyring 既有解析行为完全不变。
 </OPTIMIZED>
 
 <SCORECARD>
 {
   "dimensions": {
-    "intent":             {"before": 3, "after": 5},
+    "intent":             {"before": 2, "after": 5},
     "goal":               {"before": 2, "after": 5},
     "context_files":      {"before": 1, "after": 5},
     "scope":              {"before": 1, "after": 5},
-    "constraints":        {"before": 0, "after": 4},
-    "acceptance":         {"before": 0, "after": 4},
+    "constraints":        {"before": 0, "after": 5},
+    "acceptance":         {"before": 0, "after": 5},
     "ambiguity_flagging": {"before": 0, "after": 5},
-    "defect_coverage":    {"before": 0, "after": 4}
+    "defect_coverage":    {"before": 0, "after": 5}
   }
 }
 </SCORECARD>
 
 <CHANGES>
-- **纠正了错误前提**:实地核验后发现 token 的"环境变量读取"并不在 `login.go`,而在 `internal/config/config.go` 的 `ActiveToken`/`HasEnvToken`(委托外部库 `go-gh` 的 `TokenFromEnvOrConfig`)。`login.go` 只处理 `--with-token`/交互式输入与存储。把真正的注入点写明,避免执行者改错文件、改完"看起来对但 token 根本没被用上"。
-- **补充真实文件与行号**:`config.go:237-260/270-287`、`writeable.go` 的 `_TOKEN` 后缀守卫、`help_topic.go:45-55` 的环境变量文档、go.mod 锁定的 `go-gh v2.13.0`。
-- **划定范围与禁区**:明确不改 go-gh 依赖、不改 login.go、不破坏既有 `GH_TOKEN` 等解析。
-- **揭示隐蔽不变量(防潜伏缺陷)**:`AuthTokenWriteable`/`AuthTokenRefreshable` 依赖 source 以 `_TOKEN` 结尾;`HasEnvToken` 用假 hostname 探测——这些是"能编译但行为错"的高发点,显式要求保持一致。
-- **给出可验证验收**:真实的 `go build` / `go test` 路径 + 4 类分支断言 + 手动冒烟 + grep 同步检查,而非泛泛"跑测试"。
-- **加入 explore-first 护栏**:因触及认证,要求先复述 env-token 解析链与 go-gh 行为再动手。
+- **纠正错误前提**:实地核验后指出 `login.go` 是"获取+存储"token 的登录命令,**不读环境变量**;真正的 env 读取在 `internal/config/config.go` 的 `AuthConfig.ActiveToken`(第 241 行 `ghauth.TokenFromEnvOrConfig`)与 `HasEnvToken`。把改动重定向到正确文件。
+- **暴露依赖边界陷阱**:`GH_TOKEN` 等变量名硬编码在 go-gh 依赖(`v2.13.0/pkg/auth`)内,本仓无法直接扩展;明确正确策略是在 config 层拦截 `os.Getenv("GH_CUSTOM_TOKEN")`,而非改 login.go 或改依赖。
+- **追全所有落点**(深挖):列出需保持一致的全部触点——`HasEnvToken`、`shared/writeable.go` 的 `AuthTokenWriteable`/`AuthTokenRefreshable`、`status.go` 的 `authTokenWriteable` 与显示逻辑、help_topic.go / api.go 文档。
+- **识别隐性不变量**:发现"source 以 `_TOKEN` 结尾"被多处用来判定 env token,要求 `ActiveToken` 返回的 source 必须正好为 `"GH_CUSTOM_TOKEN"`,否则会静默破坏 login 拦截与 status 显示。
+- **补范围围栏**:写明改哪(config.go)、不改哪(login.go 存储逻辑、go-gh 依赖、既有变量行为)。
+- **补可执行验收**:给出真实 `go build` / `go test ./internal/config/...` / `go test ./pkg/cmd/auth/...` 及三条端到端手测(status 来源、login 拒写、与 GH_TOKEN 的优先级)。
+- **补边界与回归**:空值等价于未设置、不破坏现有解析、测试断言真实期望。
+- **加 explore-first**:要求执行者先 grep 复述全部落点并确认依赖约束,再动手。
 </CHANGES>
 
 <DECISIONS>
-- ⚠️ **实现位置**:A) 在 `internal/config/config.go` 的 `ActiveToken`/`HasEnvToken` 注入(**推荐默认**——这是 env token 的真正解析层,能让 `GH_CUSTOM_TOKEN` 对所有命令生效,符合现有架构);B) 仅按字面在 `login.go` 加(不推荐——login.go 不消费 env token 做 API 认证,改了 token 也不会被实际使用)。
-- ⚠️ **优先级**:`GH_CUSTOM_TOKEN` 与现有 `GH_TOKEN`/`GITHUB_TOKEN` 的相对顺序——A) `GH_CUSTOM_TOKEN` 最高,优先于 `GH_TOKEN`(**推荐默认**——"custom"通常意为显式覆盖);B) 最低,仅当 `GH_TOKEN`/`GITHUB_TOKEN` 都未设时才用;C) 与 `GH_TOKEN` 等价并列。请确认。
-- ⚠️ **适用 host 范围**:A) 所有 host 通用,含 GitHub Enterprise(**推荐默认**——与需求"读取 token"最朴素一致,实现也最简单);B) 仅 `github.com`,enterprise 仍走 `GH_ENTERPRISE_TOKEN`。请确认。
+- ⚠️ **`GH_CUSTOM_TOKEN` 的优先级**:相对 `GH_TOKEN`/`GITHUB_TOKEN` 与 keyring,它排第几?
+  - A. **最高优先级**(在 `ActiveToken` 最前检查,覆盖一切)—— **推荐默认**:与"自定义覆盖变量"的直觉一致,且实现简单、可预测。
+  - B. 仅作为兜底(go-gh 的 env/config 都没命中时才用)。
+  - C. 等价插入到 `GH_TOKEN` 同级(需明确两者并存时谁先)。
+- ⚠️ **作用域(对哪些 host 生效)**:现有 `GH_TOKEN` 仅作用于 github.com、`GH_ENTERPRISE_TOKEN` 作用于企业版。`GH_CUSTOM_TOKEN` 应:
+  - A. **对所有 host(含企业版)生效** —— **推荐默认**:语义最简单,符合"自定义 token"作为统一覆盖的预期;若选此,需评估是否同时在 `internal/ghcmd/cmd.go` 的 `mightBeGHESUser`(第 479–480 行)纳入该变量。
+  - B. 仅对默认 host(github.com)生效,企业版仍走原有变量。
+- ⚠️ **是否对外公开/写文档**:A. **写入 `gh help environment` 等文档**(推荐,便于发现);B. 暂作内部/实验变量不写文档(需在 PR 说明保留原因)。
 </DECISIONS>
 
 <ASSUMPTIONS>
-- 已确认存在:`pkg/cmd/auth/login/login.go`(读取 `--with-token`/交互输入并经 `authCfg.Login` 存储)、`internal/config/config.go`(`ActiveToken:237`、`HasEnvToken:270`,均调用 `ghauth.TokenFromEnvOrConfig`)、`pkg/cmd/auth/shared/writeable.go`(`_TOKEN` 后缀守卫)、`pkg/cmd/root/help_topic.go:45-55`(环境变量文档);go.mod 锁定 `github.com/cli/go-gh/v2 v2.13.0`。
-- 未查及:`go-gh` 依赖 `pkg/auth/auth.go` 中 `TokenFromEnvOrConfig` 的精确实现与其返回的 source 字符串(该文件在 Go module 缓存中、位于工作目录之外,本次无法直接打开)。已要求执行者在步骤 1 自行核对,以确定既有 env 变量的优先级链与 source 命名,从而把 `GH_CUSTOM_TOKEN` 正确并入。
-- 假设需求是"读取并用于认证",未涉及"把 `GH_CUSTOM_TOKEN` 的值写入/持久化到凭据存储"——env token 在 gh 中一贯是只读来源(`AuthTokenWriteable` 会阻止 `auth login` 覆盖写)。若用户其实想要"导入并存储",需另行说明。
+- 当前目录是 `github.com/cli/cli` 真实克隆(已由 git remote 确认),引擎据此定位真实文件/行号。
+- 已确认存在:`pkg/cmd/auth/login/login.go`、`internal/config/config.go`(`ActiveToken` 第 237 行、`HasEnvToken` 第 270 行、`os` 已于第 6 行导入)、`pkg/cmd/auth/shared/writeable.go`、`pkg/cmd/auth/status/status.go`(`authTokenWriteable` 第 415 行)、`internal/ghcmd/cmd.go`(企业版 token 检查第 480 行)、`pkg/cmd/root/help_topic.go` / `pkg/cmd/api/api.go` 的 env 文档。
+- **未查及(执行者需先补查)**:`ghauth.TokenFromEnvOrConfig` 的具体实现位于 go-gh 依赖内(模块缓存 `go-gh/v2@v2.13.0/pkg/auth`),本会话沙箱无法读取其源码;已据 `internal/config/config.go` 的调用方式与本仓多处 `_TOKEN` 后缀约定**推断**出 env 名硬编码在依赖内——执行者应在依赖源码中确认 env 变量列表与 host 匹配逻辑,以最终敲定优先级/作用域的实现细节。
+- 假设仓库使用标准 Go 工具链(`go build` / `go test` 可用,go.mod 在仓根),验收命令据此给出。
 </ASSUMPTIONS>
 === DONE rc=0 ===
