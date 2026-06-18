@@ -1,0 +1,91 @@
+Warning: no stdin data received in 3s, proceeding without it. If piping from a slow command, redirect stdin explicitly: < /dev/null to skip, or wait longer.
+<OPTIMIZED>
+为基于 **Hono v4.12.26** 构建的应用,在请求 `Context` 上增加一个表示「当前登录用户」的自定义变量,要求 `c.set('user', …)` / `c.get('user')`(以及 `c.var.user`)在整个 app 范围内都有完整、正确的 TypeScript 类型提示。
+
+## 背景:Hono 的真实类型机制(先读懂,再动手)
+Hono 的 context 变量类型由两处真实机制驱动(均已在依赖源码中确认,执行前请在你应用所依赖的 `hono` 版本里复核仍一致):
+- **每-app 泛型**:`Hono` 接受 `Env` 泛型(`src/hono.ts:16`),`Env = { Bindings?; Variables? }`(`src/types.ts:30`)。`c.set`/`c.get` 的类型来自 `Set<E>`/`Get<E>` 接口,**优先用 `E['Variables']`**,其次回退到全局 `ContextVariableMap`(`src/context.ts:95-108`、`546-580`)。
+- **全局模块增强**:`export interface ContextVariableMap {}` 是空接口,专为 `declare module` 增强而设(`src/context.ts:57`,由 `src/index.ts:40` 导出)。Hono 自带中间件正是用这招让变量「全局可见」——参考真实样板 `src/middleware/request-id/index.ts:5-7`:
+  ```ts
+  declare module 'hono' {
+    interface ContextVariableMap extends RequestIdVariables {}
+  }
+  ```
+  (jwt / timing / language / secure-headers 中间件同理。)
+
+「整个 app 都能用」可由这两条路径之一实现,二选一是关键决策(见 `<DECISIONS>` 决策 1)。
+
+## 目标
+- 在应用各路由 / 中间件里,`c.get('user')` 能推断出 `User` 类型(无需手动断言),`c.set('user', x)` 对错误类型(如 `c.set('user', 123)`)报编译错。
+- 该类型在**所有 Hono 实例、被 `.route()` 挂载的子 app、以及独立文件里的中间件**中都生效,而不仅在主入口文件。
+
+## 范围
+**先定位、再改(不要凭猜)。** 当前工作目录 `/Users/a1/Desktop/jd/eval/.cache/hono` 是 **Hono 库自身源码**,不是你的业务应用;本任务几乎可以肯定是「在你的 Hono 应用里加变量」,**不要修改 Hono 库源码 / `node_modules`**。执行前先确认你的应用代码所在位置,并 grep 定位:
+- 创建根 app 的入口(`new Hono(...)`)。
+- 设置登录用户的鉴权中间件(搜 `c.set(`、登录 / token / session 校验处);若尚不存在,在此处写 `c.set('user', …)`。
+- `User` 类型的真实定义来源(搜现有 `interface User` / `type User` / ORM 模型 / schema);**复用既有定义,不要新造**。找不到则把「`user` 的类型用什么」列为待确认,不要编造字段。
+- 共享类型文件(放 `Env` / `User` 的合适位置)。
+- **绝不改**:Hono 库源码、与本变量无关的中间件 / 路由逻辑。
+
+## 约束
+- 不新增第三方依赖;只用应用已有的 `hono` 及现有类型定义。导入按真实包路径:`Env` / `MiddlewareHandler` 从 `'hono'`;`createMiddleware` / `createFactory` 从 `'hono/factory'`;全局增强用 `declare module 'hono'`。
+- 跟随仓内既有风格(类型文件组织、命名、`import type` 用法)。
+- 类型必须**诚实反映运行时真相**:`c.get('user')` 在鉴权中间件尚未运行的路由上,运行时实际是 `undefined`——别让类型谎称它永远存在(见决策 2)。
+
+## 步骤
+1. **探索并复述**:定位上面列出的真实文件与 `User` 定义,向我复述「根 app 在哪、哪个中间件 set user、User 类型从哪来、有哪些被 `.route()` 挂载的子 app 或独立中间件文件需要同步类型」,并列出计划,再动手。
+2. 按决策 1 选定方案实现:
+   - **方案 A(每-app 泛型)**:在共享类型文件定义 `type AppEnv = { Variables: { user: <User 类型> } }`;根 app 改为 `new Hono<AppEnv>()`;**把 `AppEnv` 线程化到所有触点**——子 app 用 `new Hono<AppEnv>()`、独立中间件用 `createMiddleware<AppEnv>(…)` 或 `MiddlewareHandler<AppEnv>` 类型标注。逐个 grep 出 `new Hono` 与中间件定义点,确保无遗漏(漏一个,那部分 `c.get('user')` 就回退成宽松类型)。
+   - **方案 B(全局 `ContextVariableMap` 增强)**:在一个会被全局加载的 `.d.ts` 或类型文件里写 `declare module 'hono' { interface ContextVariableMap { user: <User 类型> } }`(照 `src/middleware/request-id/index.ts` 样板)。无需改任何 `Hono<…>` 泛型即全局生效。
+3. 在鉴权中间件里 `c.set('user', …)`,并按决策 2 处理「未鉴权路由上 user 可能不存在」的情形。
+4. 同步所有引用:grep 所有读取 `user` 的位置,确认类型变更后无新报错、语义不变。
+
+## 验收标准
+- 先确认你应用真实的类型检查命令可用(如 `tsc --noEmit` 或 `package.json` 里的 `typecheck`/`build` 脚本——核对该脚本与其依赖确实存在再用),然后跑通并**贴出真实输出**。
+- **正向**:在一个受鉴权保护的路由里写 `const u = c.get('user')`,确认 IDE / `tsc` 推断为 `User`(或决策 2 选定的类型),无需手动断言。
+- **反向**:`c.set('user', 123)` 必须编译报错;若用全局方案,在任意未改泛型的文件里 `c.get('user')` 也应有类型。
+- **运行时冒烟**:发一个携带有效登录态的请求,确认中间件 set 后下游 `c.get('user')` 拿到真实用户对象;再发一个**未登录**请求,确认按决策 2 的设计正确处理(返回 `undefined` 或被鉴权拦截),而非崩溃或越权。
+- 声明你改了哪些文件、grep 覆盖了哪些 `new Hono` / 中间件触点、有没有未覆盖的(如有,显式说明)。
+</OPTIMIZED>
+
+<SCORECARD>
+{
+  "dimensions": {
+    "intent":             {"before": 3, "after": 5},
+    "goal":               {"before": 2, "after": 5},
+    "context_files":      {"before": 0, "after": 5},
+    "scope":              {"before": 1, "after": 4},
+    "constraints":        {"before": 1, "after": 5},
+    "acceptance":         {"before": 0, "after": 4},
+    "ambiguity_flagging": {"before": 0, "after": 5},
+    "defect_coverage":    {"before": 0, "after": 4}
+  }
+}
+</SCORECARD>
+
+<CHANGES>
+- **锚定 Hono 的真实类型机制**:点明 `Env`/`Variables` 泛型(`src/types.ts:30`)、`Set<E>`/`Get<E>` 接口与其类型优先级(`src/context.ts:95-108`)、空接口 `ContextVariableMap`(`src/context.ts:57`,`src/index.ts:40` 导出),并给出 Hono 自带中间件的真实增强样板 `src/middleware/request-id/index.ts:5-7`——把「该怎么做」从泛泛建议变成可照抄的真实代码。
+- **把"整个 app 都能用"拆成两条真实路径**:每-app 泛型 vs 全局 `ContextVariableMap` 模块增强,并指出关键差异(泛型方案必须线程化到每个 `new Hono` / 子 app / 独立中间件,否则部分位置类型回退)——这是原需求里完全没意识到的实现分叉。
+- **纠正工作目录陷阱**:指出 cwd 是 Hono 库源码而非业务应用,要求执行者先定位真实应用入口 / 鉴权中间件 / `User` 定义,严禁改库源码或 `node_modules`、严禁编造路径与字段。
+- **补全约束与导入真路径**:`'hono'` / `'hono/factory'` / `declare module 'hono'` 的真实导入来源、不新增依赖、复用既有 `User` 定义。
+- **补全可验证的验收**:正向类型推断 + 反向类型报错 + 已登录/未登录两条运行时冒烟,并要求先核对类型检查命令真实存在再用、贴真实输出。
+- **加入业务缺陷视角**:把"类型谎称 user 永远存在"作为潜伏缺陷点(编译过、happy-path 过,但未鉴权路由上运行时是 `undefined`,易致崩溃或越权假象),并要求 grep 全部 `user` 读取点做同步与回归。
+</CHANGES>
+
+<DECISIONS>
+- ⚠️ **决策 1:用哪种方式让类型「整个 app 都能用」?** 这直接改变实现与改动面。
+  - **A. 每-app 泛型 `Hono<AppEnv>` + 把 `AppEnv` 线程化到所有 Hono 实例/中间件(推荐默认)**:作用域清晰、不污染全局类型、是 Hono 文档主推方式;代价是要 grep 出每个 `new Hono` / 子 app / 独立中间件并标注 `AppEnv`(漏标处类型会回退)。
+  - **B. 全局 `ContextVariableMap` 模块增强**:零线程化,所有 Context 自动带 `user` 类型,完全契合「整个 app 都能用」、与 Hono 内置中间件做法一致;代价是它对**全局每一个** Hono Context 生效(包括无关/第三方挂载的 app),且把"是否已 set"这层语义抹平。
+  - 推荐 A:多数应用更想要可控、显式、不污染全局的类型边界;若你的项目里 Hono 实例/中间件极多、不想逐个标注,再选 B。
+- ⚠️ **决策 2:`c.get('user')` 的类型该是 `User` 还是 `User | undefined`?**
+  - **A. `User | undefined`(推荐默认)**:诚实反映「鉴权中间件未运行的路由上 user 不存在」,逼使下游显式判空,避免未登录路径上的崩溃/越权假象。
+  - **B. `User`(总是存在)**:下游用起来更省事,但**只有当你能保证每条会读取 user 的路由都先经过 set 它的中间件**时才安全;否则就是"编译通过、实则可能 undefined"的潜伏 bug——若选 B,需配套在鉴权中间件里对未登录请求直接拦截/抛错,使"能走到下游 ⇒ user 必存在"这一不变量真正成立。
+  - 推荐 A,除非你已有全局强制鉴权且愿意承担 B 的不变量。
+</DECISIONS>
+
+<ASSUMPTIONS>
+- 假设用户意图是「在自己的 Hono 应用里加 `user` 变量」,而非修改 Hono 库本身——当前 cwd `/Users/a1/Desktop/jd/eval/.cache/hono` 恰是 **Hono 库源码**(`name: hono`,`version: 4.12.26`),其中没有业务应用代码可指,故优化稿要求执行者先定位真实应用入口/中间件/`User` 定义。若用户确实想改库源码,属另一类任务,需先澄清。
+- 已在本仓源码中确认的真实符号:`Env`/`Variables`(`src/types.ts:30`)、`ContextVariableMap`(`src/context.ts:57`,`src/index.ts:40` 导出)、`Set`/`Get` 接口与 `set`/`get` 实现(`src/context.ts:95-108`、`546-580`)、`Hono` 泛型(`src/hono.ts:16`)、`createMiddleware`/`MiddlewareHandler`(`src/helper/factory/index.ts:368`、`src/types.ts:83`)、真实增强样板 `src/middleware/request-id/index.ts`。执行者应在自己应用所依赖的 `hono` 版本上复核这些 API 仍一致。
+- 未查及用户应用里的 `User` 类型定义、根 app 入口、鉴权中间件位置与类型检查脚本(这些不在当前库源码内)——已在优化稿中要求执行者先 grep 定位并复述,而非由我臆造路径/字段/命令。
+</ASSUMPTIONS>
+=== DONE rc=0 ===
