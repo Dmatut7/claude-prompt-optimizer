@@ -182,3 +182,14 @@
 新增「**深挖闸**」子节(复杂/大库/审查/排查触发,简单改动不套)+ **完整性自查**(出稿前核"触及的模块/调用点/分支是否全覆盖,未查及就显式声明")。引擎原本单遍探查、无回头校验、step 2 偏向"别通读全库(少看)"——正是漏跨切面/潜伏缺陷的结构性原因。**下一轮(round 41)量化验证**:复杂真实仓 + 植入跨文件/潜伏缺陷,测优化前后"发现不易发现问题"的覆盖。
 
 来源:Anthropic Claude Opus 页;Medium(senior engineers use Claude Code;Opus 4.7/4.8 workflows);DEV / baz.co(agentic code review:缺陷常在改动之外);arXiv 2404.10304 / 2602.20213(plausible programs 的 latent bug 测试生成);testsigma / quashbugs(latent defect)。
+
+---
+
+## 2026-06-18 · 度量混淆:在 git 克隆上做"召回审查"会经 `git diff` 泄漏答案键(round 41 踩坑)
+
+> 又一次"坏度量把结论带偏"(承接 r20 校验器误报、r36 量错层)。**可复跑 harness 自身也必须验证**。
+
+- **现象**:round 41 首跑 raw-haiku 在跨文件/潜伏缺陷上反常拿 87% 召回(远超弱执行者应有水平)。
+- **根因**:召回靶是 express **git 克隆**,缺陷用脚本注入后是**未提交改动**。开放式 raw 审查请求("看有没有 bug")让 haiku 在仓内**跑了 `git diff`**,逐条读出"改前→改后"——等于直接读答案键,而非语义审查。识破证据:raw 输出里密集出现"改动/改为/改前"(计数 8/4/3),opt 输出里 0(opt 把任务框定为"审查 express 框架",没去翻 git)。
+- **教训**:① 凡"在真实仓注入缺陷测召回"的 harness,执行者只要在 git 工作区就可能经 `git diff`/`git log` 读到注入差异 → **必须中和**(注入后 `rm -rf .git`,或提交后压平历史)。② **看聚合数字之前先读几份原始输出**——光看"raw 87%"会误以为"开放式提示更会找 bug",实际是作弊;读输出才看清机制。③ 这个泄漏通道是 express 召回 harness **家族共有**的(r39 的 `eval/.cache/express` 同样是 git 仓+未提交 diff,只是 r39 raw 只轻度使用、结论大体仍稳)。
+- **修复**:`eval/recall-express-latent/apply-bugs.ts` 注入后删 `.git`;中和后重跑 raw 87%→53%(恢复真实语义召回),opt_new 60% > opt_old 27%(round 40 深挖闸 +33pp 的正向结论才显现)。**待办**:把同样的中和回填到 r39 express harness,干净复验 r37–39 卖点。
